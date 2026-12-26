@@ -1,0 +1,37 @@
+# Smart Campaign Composer
+
+An application that turns a marketer's brief into an audience rule and SMS/email text, and sends it after approval. Requirements are in `docs/case.md`, decisions and their reasons in `DECISIONS.md`, and the order of work in `docs/plan.md`.
+
+## Commands
+
+- `make up`: builds and starts all services. The interface is at http://localhost:8080.
+- `make down`: stops the services. Database data is kept.
+- `make test`: runs all tests in Docker. The machine needs neither Go nor Node.
+
+## Structure
+
+- `backend/`: a single Go module. `cmd/api`, `cmd/worker` and `cmd/mockprovider` are separate processes; shared code lives under `internal/`.
+- `frontend/`: Vue 3 and TypeScript. nginx serves the interface and forwards API requests to the `api` service.
+- `docker-compose.yml` defines the application, `docker-compose.test.yml` only the `make test` environment.
+
+## Before every commit
+
+1. **Code:** The change is written together with its test, and `make test` passes.
+2. **Reviewer:** The `reviewer` agent (`.claude/agents/reviewer.md`) runs on the uncommitted diff.
+3. **Fixes:** Findings are fixed and `make test` passes again. If a finding is not fixed, the developer is told why.
+4. **Developer review:** The developer reads the diff personally. The reviewer does not replace this.
+5. **Commit:** The developer commits. No squash, rebase or force push.
+
+## At the end of every phase and before delivery
+
+Run `/code-review high` on the commits of the phase, for example `/code-review high <last commit before the phase>..HEAD`. Without a target it skips commits that are already pushed to `main`. Findings are fixed in order of severity. This comes on top of the `reviewer` agent, which still runs before every commit.
+
+## Rules
+
+- Everything in the repository is in English: code, comments, commit messages and documents. Two things stay in Turkish: `docs/case.md`, the source text of the requirements, and text that marketers or recipients read, such as the interface, sample briefs and messages.
+- The brief and LLM output are untrusted input. The segment rule is validated in the backend and never executed as SQL.
+- A second message is never sent for the same campaign, user and channel.
+- If several user records share a phone number or email address, a campaign sends a single message to it. If any of those records lacks consent, nothing is sent to that address.
+- Consent is checked right before every send attempt.
+- The limit of 100 messages per second per channel applies to all workers combined.
+- If a structural decision changes, `DECISIONS.md` is updated in the same commit.
