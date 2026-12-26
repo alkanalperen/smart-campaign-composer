@@ -1,0 +1,135 @@
+# Decisions
+
+Key technical decisions, why they were made, the alternatives considered, and what they cost.
+
+## 1. A stable idempotency key against duplicate sends
+
+**Decision:** Each message gets a key built from campaign, user and channel, and the key is written to the database before the provider is called. If the response is lost, the message is retried with the same key. If the attempts run out and the outcome is still uncertain, the message becomes `unknown`, not `failed`. A worker holds a message for 60 seconds; if it crashes, another worker retries with the same key when that time is up. This period is always longer than the request timeout. Phone numbers and email addresses are normalized, so user records that share one are recognized; decision 11 covers them.
+
+**Why:** The provider call stays outside the database transaction. If the provider accepts a message and the connection drops before it can respond, nobody can know whether the message went out. A stable key makes retrying safe.
+
+**Alternatives:**
+- Never retry after an uncertain outcome: prevents duplicates, but does not make up for a lost message.
+- Ask the provider for the status before retrying: if the request is still in flight, a wrong "not received" answer causes a duplicate.
+
+**Cost:** The provider has to support idempotency keys. With a provider that does not, an uncertain outcome is not retried and becomes `unknown` right away.
+
+## 2. Audience and text freeze at approval
+
+**Decision:** Approval sets the campaign to `approved` and writes one send row per address and channel, including the personalized text, in a single transaction. A retry sends the same text. If the number of addresses changed after the preview, the approval is rejected; the screen shows the new number and asks for approval again. Right before sending, the worker rechecks only consent.
+
+**Why:** The marketer approves the number they saw; nobody is added to the list after approval. A stable key requires stable text. A second approval request finds the campaign already `approved` and writes no new rows.
+
+**Alternatives:**
+- Freeze at preview: the list goes stale if approval comes late.
+- Recompute at send time: the list is current, but the approved number is no longer binding and the worker also has to run the segment rule.
+
+**Cost:** Someone who buys after approval still gets the reminder. If the number stays the same but the people change, nobody notices; the marketer approves the rule and the number, not a list of people.
+
+## 3. The segment rule is a flat `AND` list
+
+**Decision:** A rule is an `AND` list of independent conditions, each made of a field, an operator and a value. "Son 30 günde sepetine ürün ekleyip alışveriş yapmayan" (added a product to the cart in the last 30 days and did not buy) becomes two conditions: something was added to the cart in the last 30 days, and there was no purchase in the last 30 days.
+
+**Why:** This is the plain reading of the brief, and the rule stays simple. If it is wrong, the message goes to too few people, not too many.
+
+**Alternatives:**
+- No purchase since the last cart addition (abandoned cart): this reading may also be right, but it ties the conditions together and grows the schema. The simple one was chosen for now.
+- Check per product: needs event data at product level.
+
+**Cost:** Someone who bought 25 days ago and added a product to the cart 2 days ago gets no reminder.
+
+## 4. A brief that does not fit the rule stops; no partial segment is built
+
+**Decision:** Claude returns requests that cannot be met in a separate `unsupported` field: a segment condition that does not fit, a send scheduled for later, an unsupported channel. While this field is not empty, approval is closed; the screen shows the request that does not fit and the available fields, and the marketer corrects the brief. An empty condition list is rejected too; sending to everyone can only be requested explicitly with `all_users`.
+
+**Why:** A dropped condition does not narrow the audience, it widens it. If the VIP condition in a brief for "VIP customers in Istanbul" is silently dropped, the message goes to all of Istanbul.
+
+**Alternatives:**
+- Show a warning and continue with the remaining conditions: if the warning is missed, the message goes to too many people.
+- Let Claude ask a question: more flexible, but needs a multi-turn conversation and an extra screen.
+
+**Cost:** The marketer has to rewrite some briefs. If Claude turns a condition that does not fit into a made-up one, `unsupported` stays empty; against this, the rule is shown on screen in readable form and the accuracy measurement includes briefs that do not fit.
+
+## 5. Accuracy is measured with the real Claude; tests run without a key
+
+**Decision:** There are two separate layers. `make test` needs no API key; it tests validation and rejection paths with recorded Claude responses. `make eval` sends sample briefs to the real Claude, compares the result with the expected one, and its output goes into the repository as evidence. Once the reliability work is done, the prompt is improved against this measurement for the remaining time; after every 5 rounds, score and cost are reviewed to decide whether to continue. Rules are compared by the people they select in the seed data, not as text. The 30 sample briefs are split randomly: 20 are used to improve the prompt, 10 are held out. The reported score is the score on the 10 held-out briefs; using the same briefs for both improving and measuring inflates the score.
+
+**Why:** A real LLM should be used, measured and tuned. We write the mock LLM's answers ourselves; a measurement against it always passes and says nothing about Claude's accuracy.
+
+**Alternatives:**
+- Write the eval but do not run it: free, but accuracy stays unproven.
+- Measure only with the mock LLM: fast, but does not measure accuracy.
+
+**Cost:** Every measurement round needs an API key and costs money. Model output varies, so the score can move from round to round.
+
+## 6. Claude is called twice, each time for JSON
+
+**Decision:** The first call produces the segment rule; the second produces the SMS text, the email subject and the email body. Both are requested with a JSON schema. The content call is not made until the rule has been validated. The backend streams content to the screen as it arrives and checks the whole response when it ends; approval opens only after this check. If the check fails, the error is sent back to Claude once. If it fails again, the error is shown on screen, approval stays closed and the marketer fixes the text. The marketer's edits go through the same check.
+
+**Why:** It matters that the output follows the schema and can be checked in the backend. The schema fixes fields and types; the backend checks what the API does not enforce, such as character limits, day ranges and variable names. Separate calls are measured separately and tuned separately; no content is produced for a rejected brief.
+
+**Alternatives:**
+- Stream the content as plain text: the stream is smoother, but the content does not meet the JSON requirement.
+- Ask for rule and content in one JSON: a single request is enough, but content is produced even if the rule is rejected, and the two cannot be tuned separately.
+
+**Cost:** Two calls take longer. Claude usually sends the first 200 bytes of a text in one piece; the SMS appears on screen all at once, and streaming is mainly visible in the email body.
+
+## 7. Consent is checked on every attempt, right before the request
+
+**Decision:** The worker first takes a send slot from the rate limit, then checks consent for the address (decision 11), then sends the request. The check is repeated on every retry. Without consent the message becomes `skipped` and does not go to the provider. `skipped` is final; the message is not sent even if consent is given again. Consent is changed through a single endpoint per user and channel. If consent is withdrawn while the outcome of the first attempt is uncertain, the message is not retried and becomes `unknown`, because the first attempt may have arrived.
+
+**Why:** Waiting for the rate limit or for `Retry-After` can take seconds. A check made before the wait misses consent that is withdrawn in the meantime.
+
+**Alternatives:**
+- Lock the consent row until the request ends: closes the gap, but keeps a transaction open for every send. If the provider takes 2 seconds, 200 messages per second need about 400 open transactions, and the request to withdraw consent waits as well.
+- Check consent only when taking the message from the queue: the simplest, but misses consent withdrawn during waits and retries.
+
+**Cost:** A gap of milliseconds remains between the check and the request. Consent withdrawn in that gap does not stop that message.
+
+## 8. The rate limit is kept as time slots in Postgres
+
+**Decision:** Each channel has a single row that holds the next free send time. With an atomic `UPDATE`, a worker takes the next slot, waits until then and sends. Every provider request takes a slot, retries included. The target rate is 95 messages per second per channel; two slots are about 10.5 ms apart.
+
+**Why:** Sends are evenly spaced, and the limit holds regardless of the number of workers. The shared counter needs no extra component; Postgres is enough.
+
+**Alternatives:**
+- A counter per second: simple, but it bursts at the second boundary. 100 messages at 0.99 and 100 at 1.01 mean 200 messages within 20 ms.
+- One sender per channel: little database load, but it needs a handover when that worker dies, and the other workers sit idle.
+
+**Cost:** The limit holds at the moment we send. If network latency varies, the provider may briefly see more than 100 requests per second. The target of 95 leaves room for this, and `429` catches the rest. Every send also needs a database write.
+
+## 9. `429` pauses the channel and does not use up an attempt
+
+**Decision:** When the provider returns `429`, the channel's next slot moves forward by `Retry-After` and all workers wait. Workers that already hold a slot also check for the pause before sending. A message that gets `429` only waits; its remaining attempts do not go down. To prevent endless waiting, a message lives for 1 hour after approval; when that runs out it becomes `failed`, or `unknown` if an earlier attempt was uncertain. `Retry-After` is read both as seconds and as an HTTP date. The mock provider produces `429` as busy windows of a few seconds, not randomly one by one.
+
+**Why:** `429` is the provider saying "slow down"; it is addressed to the channel, not to a single message. The message itself is not at fault, so no attempt is used up.
+
+**Alternatives:**
+- Hold back only the message that got `429`: keeps the speed, but if the provider is really busy, the next messages get `429` too.
+- Pause the channel after three `429` in a row: more balanced, but needs extra state and tests.
+
+**Cost:** A single wrong `429` holds up the whole channel.
+
+## 10. River is used for the queue
+
+**Decision:** Send jobs run on River, an open source Go queue on top of Postgres. Jobs are enqueued in the approval transaction. The rate limit, the consent check and the message states (`sent`, `failed`, `skipped`, `unknown`) stay in our code and in our own table.
+
+**Why:** What is practical and works comes first. Retries, recovering the work of a crashed worker, and waiting without using up an attempt (`JobSnooze`) come ready-made. If performance requires it, the decision will be reconsidered.
+
+**Alternatives:**
+- Use the message table as the queue and take rows with `FOR UPDATE SKIP LOCKED`: one table and full control, but the retry and recovery logic has to be written and tested.
+- A separate broker such as Redis or RabbitMQ: adds a second component; approval and enqueueing cannot happen in a single transaction.
+
+**Cost:** One more dependency. River's job table and the message table must be kept consistent.
+
+## 11. One message per address, and only if every record with it has consent
+
+**Decision:** Several user records may share a phone number or an email address. Within a campaign, such an address gets a single message per channel. If any user record with that address lacks consent for the channel, nothing is sent to it, even if that record is outside the segment. The text and the key use the record in the segment with the lowest user id. The number shown to the marketer counts addresses, not user records. The send row is unique per campaign, channel and normalized address.
+
+**Why:** A shared address usually means one person with two accounts. A second message would be a duplicate for them, and a refusal on one account is a refusal by whoever reads that address.
+
+**Alternatives:**
+- Keep addresses unique in the user table: simpler, but two records that share an address could not be stored at all.
+- Check consent only on the selected record: someone who withdrew consent on one account would still get the message through the other.
+
+**Cost:** Someone who gave consent gets no message if another record with the same address lacks it. Every consent check has to look at all records with that address.
