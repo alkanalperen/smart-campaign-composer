@@ -1,0 +1,38 @@
+# Environment of `make test`. It has its own project name and database, so tests
+# never touch the data of a running application.
+name: smart-campaign-composer-test
+
+services:
+  postgres:
+    image: postgres:18-alpine
+    environment:
+      POSTGRES_USER: campaign
+      POSTGRES_PASSWORD: campaign
+      POSTGRES_DB: campaign
+    tmpfs: /var/lib/postgresql
+    healthcheck:
+      test: pg_isready -h 127.0.0.1 -U campaign -d campaign
+      interval: 1s
+      timeout: 3s
+      retries: 60
+
+  backend-test:
+    build:
+      context: backend
+      target: test
+    environment:
+      TEST_DATABASE_URL: postgres://campaign:campaign@postgres:5432/campaign
+    volumes:
+      # Compiled packages survive between runs, so only the first run is slow.
+      - go-build-cache:/root/.cache/go-build
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  frontend-test:
+    build:
+      context: frontend
+      target: test
+
+volumes:
+  go-build-cache:

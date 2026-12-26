@@ -1,0 +1,54 @@
+services:
+  postgres:
+    image: postgres:18-alpine
+    environment:
+      POSTGRES_USER: campaign
+      POSTGRES_PASSWORD: campaign
+      POSTGRES_DB: campaign
+    volumes:
+      - postgres-data:/var/lib/postgresql
+    healthcheck:
+      # TCP on purpose: while the image creates the database, Postgres already
+      # answers on its Unix socket but is not ready for other containers.
+      test: pg_isready -h 127.0.0.1 -U campaign -d campaign
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  api:
+    build: backend
+    command: api
+    environment: &backend-environment
+      DATABASE_URL: postgres://campaign:campaign@postgres:5432/campaign
+    depends_on: &needs-postgres
+      postgres:
+        condition: service_healthy
+    healthcheck: &http-healthcheck
+      test: wget -qO- http://127.0.0.1:8080/healthz
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  worker:
+    build: backend
+    command: worker
+    deploy:
+      replicas: 2
+    environment: *backend-environment
+    depends_on: *needs-postgres
+
+  mock-provider:
+    build: backend
+    command: mockprovider
+    healthcheck: *http-healthcheck
+
+  frontend:
+    build: frontend
+    ports:
+      - "8080:80"
+    depends_on:
+      api:
+        condition: service_healthy
+
+volumes:
+  postgres-data:
