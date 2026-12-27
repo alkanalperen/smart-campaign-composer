@@ -10,7 +10,7 @@ An application that turns a marketer's brief into an audience rule and SMS/email
 
 ## Structure
 
-- `backend/`: a single Go module. `cmd/api`, `cmd/worker` and `cmd/mockprovider` are separate processes; shared code lives under `internal/`.
+- `backend/`: a single Go module. `cmd/api`, `cmd/worker` and `cmd/mockprovider` are separate processes; shared code lives under `internal/`. `cmd/setup` applies the migrations in `internal/db/migrations` and loads the seed data before the others start.
 - `frontend/`: Vue 3 and TypeScript. nginx serves the interface and forwards API requests to the `api` service.
 - `docker-compose.yml` defines the application, `docker-compose.test.yml` only the `make test` environment.
 

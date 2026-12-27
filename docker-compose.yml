@@ -15,14 +15,26 @@ services:
       timeout: 3s
       retries: 30
 
+  # Applies migrations and loads the seed data, then exits. It is a service of its
+  # own so that this happens once, before the API and the workers start.
+  setup:
+    build: backend
+    command: setup
+    environment: &backend-environment
+      DATABASE_URL: postgres://campaign:campaign@postgres:5432/campaign
+    depends_on:
+      postgres:
+        condition: service_healthy
+
   api:
     build: backend
     command: api
-    environment: &backend-environment
-      DATABASE_URL: postgres://campaign:campaign@postgres:5432/campaign
-    depends_on: &needs-postgres
+    environment: *backend-environment
+    depends_on: &needs-database
       postgres:
         condition: service_healthy
+      setup:
+        condition: service_completed_successfully
     healthcheck: &http-healthcheck
       test: wget -qO- http://127.0.0.1:8080/healthz
       interval: 2s
@@ -35,7 +47,7 @@ services:
     deploy:
       replicas: 2
     environment: *backend-environment
-    depends_on: *needs-postgres
+    depends_on: *needs-database
 
   mock-provider:
     build: backend

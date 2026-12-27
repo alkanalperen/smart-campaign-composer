@@ -133,3 +133,16 @@ Key technical decisions, why they were made, the alternatives considered, and wh
 - Check consent only on the selected record: someone who withdrew consent on one account would still get the message through the other.
 
 **Cost:** Someone who gave consent gets no message if another record with the same address lacks it. Every consent check has to look at all records with that address.
+
+## 12. Migrations and seed run once, in a service of their own
+
+**Decision:** The `setup` service applies the SQL migrations with goose, loads the seed data and exits. The API and the workers start only after it has finished successfully. The migrations are embedded in the binary. The seed is written in a single transaction and only into an empty user table. Its users are the same every time; its events are dated relative to the moment of seeding.
+
+**Why:** The API and two workers start together. With one service responsible for the schema, they cannot race each other, and none of them runs against a missing table. goose is used as a Go library on top of the existing connection pool.
+
+**Alternatives:**
+- Every service migrates at startup under a lock: no extra service, but every process then carries the migration and seed code, and a failed migration shows up as three failing services.
+- SQL files in the init directory of the Postgres image: no library, but they run only on an empty volume, so later migrations would never reach an existing database.
+- golang-migrate: equally capable, but a migration that fails halfway leaves the database marked as dirty and has to be repaired by hand.
+
+**Cost:** One more service and one more dependency. The events age with the database: on a volume that is weeks old, "last 30 days" selects fewer people until the volume is deleted.
