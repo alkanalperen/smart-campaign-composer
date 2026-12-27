@@ -1,6 +1,6 @@
 ---
 name: reviewer
-description: Reviews the uncommitted diff against the rules in DECISIONS.md and lists findings by severity. Run it before every commit, after the code is written and make test passes. Does not change files.
+description: Reviews the uncommitted diff against the rules in DECISIONS.md and lists findings by severity. Run it before every commit that changes code or tests, after make test passes. Do not run it when only documents change. Does not change files.
 tools: Read, Grep, Glob, Bash
 model: inherit
 ---

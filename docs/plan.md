@@ -8,7 +8,7 @@ Each step is a small diff with its own test. Once the diff has been read and app
 
 **26 December, foundation**
 - [x] 0. Documents: case, decisions, plan, `.gitignore`. First commit.
-- [ ] 1. Skeleton: `docker compose up` starts the API, the worker, the mock provider, Postgres and the interface. `make test` needs only Docker.
+- [x] 1. Skeleton: `docker compose up` starts the API, the worker, the mock provider, Postgres and the interface. `make test` needs only Docker.
 - [ ] 2. Data: a seed of 5,000 users, some of them sharing a phone number or email address, with cart and purchase events and channel consents.
 - [ ] 3. Rule: the JSON rule is validated, translated into a parameterized query, and the number of addresses per channel is returned.
 

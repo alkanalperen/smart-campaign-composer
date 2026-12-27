@@ -17,14 +17,14 @@ An application that turns a marketer's brief into an audience rule and SMS/email
 ## Before every commit
 
 1. **Code:** The change is written together with its test, and `make test` passes.
-2. **Reviewer:** The `reviewer` agent (`.claude/agents/reviewer.md`) runs on the uncommitted diff.
+2. **Reviewer:** If the uncommitted diff changes code or tests, the `reviewer` agent (`.claude/agents/reviewer.md`) runs on it. Build and container files count as code. It does not run when only documents change, such as `docs/`, `README.md` or `DECISIONS.md`.
 3. **Fixes:** Findings are fixed and `make test` passes again. If a finding is not fixed, the developer is told why.
 4. **Developer review:** The developer reads the diff personally. The reviewer does not replace this.
 5. **Commit:** The developer commits. No squash, rebase or force push.
 
 ## At the end of every phase and before delivery
 
-Run `/code-review high` on the commits of the phase, for example `/code-review high <last commit before the phase>..HEAD`. Without a target it skips commits that are already pushed to `main`. Findings are fixed in order of severity. This comes on top of the `reviewer` agent, which still runs before every commit.
+Run `/code-review high` on the commits of the phase, for example `/code-review high <last commit before the phase>..HEAD`. Without a target it skips commits that are already pushed to `main`. Findings are fixed in order of severity. This comes on top of the `reviewer` agent.
 
 ## Rules
 
