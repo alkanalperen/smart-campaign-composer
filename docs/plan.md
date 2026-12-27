@@ -13,7 +13,7 @@ Each step is a small diff with its own test. Once the diff has been read and app
 - [x] 3. Rule: the JSON rule is validated, translated into a parameterized query, and the number of addresses per channel is returned.
 
 **27 December, flow**
-- [ ] 4. Brief screen: the rule from the mock LLM is shown in readable form with the number of addresses. A request that does not fit closes approval.
+- [x] 4. Brief screen: the rule from the mock LLM is shown in readable form with the number of addresses. A request that does not fit closes approval.
 - [ ] 5. Content: the text streams to the screen, is previewed and edited; length and variables are checked.
 - [ ] 6. Approval: audience and text freeze in a single transaction; if the number changed, approval is requested again.
 - [ ] 7. Sending and dashboard: the worker sends to the mock provider and the status is visible live. One browser test goes from the brief to the dashboard.

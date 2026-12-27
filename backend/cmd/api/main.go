@@ -9,9 +9,11 @@ import (
 	"os/signal"
 	"syscall"
 
+	"smartcampaign/internal/api"
 	"smartcampaign/internal/db"
 	"smartcampaign/internal/health"
 	"smartcampaign/internal/httpserver"
+	"smartcampaign/internal/llm"
 )
 
 const addr = ":8080"
@@ -35,6 +37,7 @@ func run(ctx context.Context) error {
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", health.Handler(pool.Ping))
+	mux.Handle("/api/", api.New(pool, llm.Mock{}))
 
 	slog.Info("api listening", "addr", addr)
 	return httpserver.Run(ctx, addr, mux)

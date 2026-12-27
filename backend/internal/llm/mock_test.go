@@ -1,0 +1,91 @@
+package llm
+
+import (
+	"encoding/json/v2"
+	"testing"
+)
+
+// Each brief goes through ReadBrief, so the mock's answers also have to pass the
+// validation.
+func TestMockReadsBrief(t *testing.T) {
+	const both = ` [sms email]`
+
+	tests := []struct{ brief, want string }{
+		{"Son 30 günde sepetine ürün ekleyip alışveriş yapmayan İstanbul'daki kullanıcılara %30 indirim hatırlatması gönder. Samimi ama kısa olsun.",
+			`[{"field":"city","operator":"in","value":["İstanbul"]},{"field":"cart_add","operator":"in_last_days","value":30},{"field":"purchase","operator":"not_in_last_days","value":30}]` + both},
+		{"SON 7 GÜNDE SATIN ALAN İZMİRLİ MÜŞTERİLERE SADECE SMS GÖNDER",
+			`[{"field":"city","operator":"in","value":["İzmir"]},{"field":"purchase","operator":"in_last_days","value":7}] [sms]`},
+		{"Son 2 haftada sepetine ürün ekleyen ama son 3 aydır alışveriş yapmayanlara yaz",
+			`[{"field":"cart_add","operator":"in_last_days","value":14},{"field":"purchase","operator":"not_in_last_days","value":90}]` + both},
+		{"Istanbul ve Ankara dışındaki kullanıcılara yalnızca e-posta at",
+			`[{"field":"city","operator":"not_in","value":["Ankara","İstanbul"]}] [email]`},
+		{"Son 10 günde sepetine bir şey eklememiş Vanlılara yaz",
+			`[{"field":"city","operator":"in","value":["Van"]},{"field":"cart_add","operator":"not_in_last_days","value":10}]` + both},
+		{"Son 30 günde alışveriş yapmayan Ankaradakilere yaz",
+			`[{"field":"city","operator":"in","value":["Ankara"]},{"field":"purchase","operator":"not_in_last_days","value":30}]` + both},
+		{"Son 7 günde sepetine ürün ekleyen ama son bir ayda alışveriş yapmayanlara yaz",
+			`[{"field":"cart_add","operator":"in_last_days","value":7},{"field":"purchase","operator":"not_in_last_days","value":30}]` + both},
+		{"Tüm kullanıcılara bayram mesajı gönder", `all` + both},
+	}
+	for _, tt := range tests {
+		t.Run(tt.brief, func(t *testing.T) {
+			reading, err := ReadBrief(t.Context(), Mock{}, tt.brief)
+			if err != nil {
+				t.Fatalf("ReadBrief: %v", err)
+			}
+			if len(reading.Unsupported) > 0 {
+				t.Fatalf("unsupported = %q, want none", reading.Unsupported)
+			}
+
+			got := "all"
+			if !reading.Rule.AllUsers {
+				conditions, err := json.Marshal(reading.Rule.Conditions)
+				if err != nil {
+					t.Fatalf("Marshal: %v", err)
+				}
+				got = string(conditions)
+			}
+			got += " ["
+			for i, channel := range reading.Channels {
+				if i > 0 {
+					got += " "
+				}
+				got += string(channel)
+			}
+			if got += "]"; got != tt.want {
+				t.Errorf("reading = %s\nwant      %s", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestMockReportsWhatDoesNotFit(t *testing.T) {
+	tests := map[string]string{
+		"İstanbul'daki VIP müşterilere yaz":                                         "VIP müşteri koşulu",
+		"İstanbul'daki kadınlara yaz":                                               "Cinsiyet koşulu",
+		"Ankara'dakilere yarın sabah gönder":                                        "İleri tarihli gönderim veya saat koşulu",
+		"Ankara'dakilere WhatsApp'tan yaz":                                          "WhatsApp kanalı",
+		"İzmir'de alışveriş yapmayanlara yaz":                                       "Alışveriş koşulu için 1-365 gün arasında bir süre",
+		"Son 400 günde alışveriş yapanlara yaz":                                     "Alışveriş koşulu için 1-365 gün arasında bir süre",
+		"Son 99999999999999999999 günde alışveriş yapanlara yaz":                    "Alışveriş koşulu için 1-365 gün arasında bir süre",
+		"İzmir'de sepetini unutanlara yaz":                                          "Sepet koşulu (sahte LLM bu ifadeyi çözemedi)",
+		"Son 30 günde satın alma yapmayan tüm müşterilere yaz":                      "Alışveriş koşulu (sahte LLM bu ifadeyi çözemedi)",
+		"Son 7 günde sepetine ürün ekleyen ama geçen ay alışveriş yapmayanlara yaz": "Alışveriş koşulu için 1-365 gün arasında bir süre",
+		"18 yaşından büyük İstanbul'daki kullanıcılara yaz":                         "Yaş koşulu",
+		"İstanbul'da yaşamayan kullanıcılara yaz":                                   "“Olmayan” veya “yaşamayan” koşulu",
+		"İstanbul'daki kullanıcılara yaz, indirimli ürünler hariç":                  "“Dışında” veya “hariç” koşulu",
+		"İstanbul'dakilere yaz ama Ankara hariç":                                    "“Dışında” veya “hariç” koşulu",
+		"Samimi bir kampanya yap":                                                   "Brief’te tanınan bir kitle koşulu yok",
+	}
+	for brief, want := range tests {
+		t.Run(brief, func(t *testing.T) {
+			reading, err := ReadBrief(t.Context(), Mock{}, brief)
+			if err != nil {
+				t.Fatalf("ReadBrief: %v", err)
+			}
+			if len(reading.Unsupported) != 1 || reading.Unsupported[0] != want {
+				t.Errorf("unsupported = %q, want only %q", reading.Unsupported, want)
+			}
+		})
+	}
+}

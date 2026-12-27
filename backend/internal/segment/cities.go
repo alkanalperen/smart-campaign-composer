@@ -1,8 +1,9 @@
 package segment
 
-// provinces are the 81 provinces of Turkey, spelled as in the user table. A city
-// outside this list is a mistake, not an audience of zero.
-var provinces = setOf(
+// Cities are the values that a condition on the city accepts: the 81 provinces of
+// Turkey, spelled as in the user table. A city outside this list is a mistake,
+// not an audience of zero.
+var Cities = []string{
 	"Adana", "Adıyaman", "Afyonkarahisar", "Ağrı", "Aksaray", "Amasya", "Ankara", "Antalya", "Ardahan",
 	"Artvin", "Aydın", "Balıkesir", "Bartın", "Batman", "Bayburt", "Bilecik", "Bingöl", "Bitlis",
 	"Bolu", "Burdur", "Bursa", "Çanakkale", "Çankırı", "Çorum", "Denizli", "Diyarbakır", "Düzce",
@@ -12,12 +13,4 @@ var provinces = setOf(
 	"Malatya", "Manisa", "Mardin", "Mersin", "Muğla", "Muş", "Nevşehir", "Niğde", "Ordu",
 	"Osmaniye", "Rize", "Sakarya", "Samsun", "Siirt", "Sinop", "Sivas", "Şanlıurfa", "Şırnak",
 	"Tekirdağ", "Tokat", "Trabzon", "Tunceli", "Uşak", "Van", "Yalova", "Yozgat", "Zonguldak",
-)
-
-func setOf(names ...string) map[string]bool {
-	set := make(map[string]bool, len(names))
-	for _, name := range names {
-		set[name] = true
-	}
-	return set
 }

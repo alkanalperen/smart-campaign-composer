@@ -1,0 +1,180 @@
+package llm
+
+import (
+	"context"
+	"encoding/json/v2"
+	"regexp"
+	"strconv"
+	"strings"
+	"unicode"
+
+	"smartcampaign/internal/contact"
+	"smartcampaign/internal/segment"
+)
+
+// Mock stands in for Claude when there is no API key. It looks for a few Turkish
+// phrases and does not understand language. When it recognizes a topic but not
+// the request, it reports the request as unsupported instead of guessing.
+type Mock struct{}
+
+// The patterns below run on folded text: lowercase, without Turkish letters.
+var (
+	periodPattern   = regexp.MustCompile(`\b(\w+) (gun|hafta|ay)(?:de|da|dir|dur|luk|lik)?\b`)
+	cartPattern     = regexp.MustCompile(`\bsepet\w*(?: \w+){0,4} ekle(me)?(?:y|d|mis)`)
+	purchasePattern = regexp.MustCompile(`\b(?:alisveris yap|satin al|siparis ver)(m[ae])?(?:y|d|t|mis|an|en|ip)`)
+	excludePattern  = regexp.MustCompile(`\b(?:disinda|haric)`)
+	purchaseTopic   = regexp.MustCompile(`\b(?:alisveris|satin al|siparis)`)
+	cartTopic       = regexp.MustCompile(`\bsepet`)
+	everyonePattern = regexp.MustCompile(`\b(?:herkes|(?:tum|butun) (?:kullanici|musteri))`)
+	smsOnlyPattern  = regexp.MustCompile(`\b(?:sadece|yalnizca) sms\b`)
+	mailOnlyPattern = regexp.MustCompile(`\b(?:sadece|yalnizca) (?:e-?posta|e-?mail|mail)`)
+	cityPatterns    = compileCityPatterns()
+	excludedCities  = compileExcludedCities()
+
+	unsupportedPatterns = []struct {
+		pattern *regexp.Regexp
+		request string
+	}{
+		{regexp.MustCompile(`\bvip\b`), "VIP müşteri koşulu"},
+		{regexp.MustCompile(`\b(?:kadin|erkek)`), "Cinsiyet koşulu"},
+		{regexp.MustCompile(`\byas(?:in|lar|li|ustu|alti|\b)`), "Yaş koşulu"},
+		{regexp.MustCompile(`\b(?:yasamayan|oturmayan|bulunmayan|olmayan)`), "“Olmayan” veya “yaşamayan” koşulu"},
+		{regexp.MustCompile(`\bhic\b`), "Süresi olmayan “hiç” koşulu"},
+		{regexp.MustCompile(`\ben az \d+`), "Adet koşulu"},
+		{regexp.MustCompile(`\b(?:yarin|haftaya|saat)`), "İleri tarihli gönderim veya saat koşulu"},
+		{regexp.MustCompile(`\bwhatsapp`), "WhatsApp kanalı"},
+		{regexp.MustCompile(`\bpush\b`), "Push bildirimi kanalı"},
+	}
+)
+
+// ReadBrief implements Model.
+func (Mock) ReadBrief(_ context.Context, brief string) ([]byte, error) {
+	text := fold(brief)
+
+	unsupported := []string{}
+	for _, u := range unsupportedPatterns {
+		if u.pattern.MatchString(text) {
+			unsupported = append(unsupported, u.request)
+		}
+	}
+
+	conditions := []segment.Condition{}
+	cities := findCities(text)
+	switch excluded := findCities(excludedCities.FindString(text)); {
+	case excludePattern.MatchString(text) && (len(excluded) == 0 || len(excluded) != len(cities)):
+		// The exclusion is about something else, or about some of the cities.
+		unsupported = append(unsupported, "“Dışında” veya “hariç” koşulu")
+	case len(excluded) > 0:
+		conditions = append(conditions, condition("city", "not_in", cities))
+	case len(cities) > 0:
+		conditions = append(conditions, condition("city", "in", cities))
+	}
+	for _, event := range []struct {
+		field, request string
+		topic, pattern *regexp.Regexp
+	}{
+		{"cart_add", "Sepet koşulu", cartTopic, cartPattern},
+		{"purchase", "Alışveriş koşulu", purchaseTopic, purchasePattern},
+	} {
+		match := event.pattern.FindStringSubmatchIndex(text)
+		if match == nil {
+			if event.topic.MatchString(text) {
+				unsupported = append(unsupported, event.request+" (sahte LLM bu ifadeyi çözemedi)")
+			}
+			continue
+		}
+		days, ok := lastPeriod(text[:match[1]])
+		if !ok {
+			unsupported = append(unsupported, event.request+" için 1-365 gün arasında bir süre")
+			continue
+		}
+		operator := "in_last_days"
+		if negated := match[2] >= 0; negated {
+			operator = "not_in_last_days"
+		}
+		conditions = append(conditions, condition(event.field, operator, days))
+	}
+
+	everyone := len(conditions) == 0 && everyonePattern.MatchString(text)
+	if len(conditions) == 0 && !everyone && len(unsupported) == 0 {
+		unsupported = append(unsupported, "Brief’te tanınan bir kitle koşulu yok")
+	}
+
+	channels := []contact.Channel{contact.SMS, contact.Email}
+	switch {
+	case smsOnlyPattern.MatchString(text):
+		channels = []contact.Channel{contact.SMS}
+	case mailOnlyPattern.MatchString(text):
+		channels = []contact.Channel{contact.Email}
+	}
+
+	return json.Marshal(map[string]any{
+		"rule":        segment.Rule{AllUsers: everyone, Conditions: conditions},
+		"channels":    channels,
+		"unsupported": unsupported,
+	})
+}
+
+func condition(field, operator string, value any) segment.Condition {
+	raw, err := json.Marshal(value)
+	if err != nil {
+		panic(err) // Only numbers and lists of city names get here.
+	}
+	return segment.Condition{Field: field, Operator: operator, Value: raw}
+}
+
+// lastPeriod returns the last period in text, in days. If its number cannot be
+// read, as in "geçen ay", there is no result: the period before it belongs to
+// another condition.
+func lastPeriod(text string) (days int, ok bool) {
+	matches := periodPattern.FindAllStringSubmatch(text, -1)
+	if len(matches) == 0 {
+		return 0, false
+	}
+	last := matches[len(matches)-1]
+	if last[1] == "bir" {
+		last[1] = "1"
+	}
+	n, err := strconv.Atoi(last[1])
+	if err != nil || n < 1 || n > 365 {
+		return 0, false
+	}
+	days = n * map[string]int{"gun": 1, "hafta": 7, "ay": 30}[last[2]]
+	return days, days <= 365
+}
+
+func findCities(text string) []string {
+	var found []string
+	for i, pattern := range cityPatterns {
+		if pattern.MatchString(text) {
+			found = append(found, segment.Cities[i])
+		}
+	}
+	return found
+}
+
+// cityEnding accepts the usual endings of a city, as in "İstanbul'daki",
+// "istanbuldakiler" or "İzmirli".
+const cityEnding = `(?:'\w*|[dt][ae](?:ki\w*|n)?|l[iu](?:l[ae]r\w*)?)?\b`
+
+func compileCityPatterns() []*regexp.Regexp {
+	patterns := make([]*regexp.Regexp, len(segment.Cities))
+	for i, city := range segment.Cities {
+		patterns[i] = regexp.MustCompile(`\b` + fold(city) + cityEnding)
+	}
+	return patterns
+}
+
+// compileExcludedCities matches a list of cities that ends with "dışında" or
+// "hariç", such as "İstanbul ve Ankara dışındaki".
+func compileExcludedCities() *regexp.Regexp {
+	city := `\b(?:` + fold(strings.Join(segment.Cities, "|")) + `)` + cityEnding
+	return regexp.MustCompile(city + `(?:(?:,| ve| veya| ile) ` + city + `)* (?:disinda|haric)`)
+}
+
+var withoutTurkishLetters = strings.NewReplacer(
+	"ı", "i", "ş", "s", "ç", "c", "ğ", "g", "ü", "u", "ö", "o", "â", "a", "’", "'")
+
+func fold(text string) string {
+	return withoutTurkishLetters.Replace(strings.ToLowerSpecial(unicode.TurkishCase, text))
+}

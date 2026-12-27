@@ -1,0 +1,82 @@
+// Package llm turns a marketer's brief into structured data with a language
+// model. What the model returns is untrusted: it is checked here before the rest
+// of the backend sees it.
+package llm
+
+import (
+	"context"
+	"encoding/json/jsontext"
+	"encoding/json/v2"
+	"errors"
+	"fmt"
+	"slices"
+
+	"smartcampaign/internal/contact"
+	"smartcampaign/internal/segment"
+)
+
+// Model is a language model, real or mock.
+type Model interface {
+	// ReadBrief returns the model's reading of the brief as unchecked JSON:
+	// {"rule": {...}, "channels": [...], "unsupported": [...]}.
+	ReadBrief(ctx context.Context, brief string) ([]byte, error)
+}
+
+// Reading is what a brief asks for.
+type Reading struct {
+	Rule     segment.Rule
+	Channels []contact.Channel
+
+	// Unsupported lists the requests of the brief that cannot be met. If there
+	// are any, Rule and Channels are empty: a rule without the condition that
+	// does not fit would reach too many people.
+	Unsupported []string
+}
+
+// ReadBrief asks the model to read the brief and validates its answer.
+func ReadBrief(ctx context.Context, model Model, brief string) (Reading, error) {
+	answer, err := model.ReadBrief(ctx, brief)
+	if err != nil {
+		return Reading{}, fmt.Errorf("ask the model to read the brief: %w", err)
+	}
+	reading, err := parseReading(answer)
+	if err != nil {
+		return Reading{}, fmt.Errorf("check the model's reading of the brief: %w", err)
+	}
+	return reading, nil
+}
+
+func parseReading(answer []byte) (Reading, error) {
+	var raw struct {
+		Rule        jsontext.Value    `json:"rule"`
+		Channels    []contact.Channel `json:"channels"`
+		Unsupported []string          `json:"unsupported"`
+	}
+	if err := json.Unmarshal(answer, &raw, json.RejectUnknownMembers(true)); err != nil {
+		return Reading{}, err
+	}
+	if raw.Unsupported == nil {
+		// Without this the model could leave a problem unmentioned.
+		return Reading{}, errors.New("the list of unsupported requests is missing")
+	}
+	if len(raw.Unsupported) > 0 {
+		return Reading{Unsupported: raw.Unsupported}, nil
+	}
+
+	rule, err := segment.Parse(raw.Rule)
+	if err != nil {
+		return Reading{}, err
+	}
+	if len(raw.Channels) == 0 {
+		return Reading{}, errors.New("no channel is selected")
+	}
+	for i, channel := range raw.Channels {
+		if channel != contact.SMS && channel != contact.Email {
+			return Reading{}, fmt.Errorf("unknown channel %q", channel)
+		}
+		if slices.Contains(raw.Channels[:i], channel) {
+			return Reading{}, fmt.Errorf("channel %q is selected twice", channel)
+		}
+	}
+	return Reading{Rule: rule, Channels: raw.Channels}, nil
+}

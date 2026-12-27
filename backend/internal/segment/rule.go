@@ -7,6 +7,7 @@ import (
 	"encoding/json/v2"
 	"errors"
 	"fmt"
+	"slices"
 )
 
 const (
@@ -125,7 +126,7 @@ func cities(value jsontext.Value) (any, error) {
 		return nil, errors.New("the list of cities is empty")
 	}
 	for _, name := range names {
-		if !provinces[name] {
+		if !slices.Contains(Cities, name) {
 			return nil, fmt.Errorf("unknown city %q", name)
 		}
 	}

@@ -40,7 +40,7 @@ Key technical decisions, why they were made, the alternatives considered, and wh
 
 ## 4. A brief that does not fit the rule stops; no partial segment is built
 
-**Decision:** Claude returns requests that cannot be met in a separate `unsupported` field: a segment condition that does not fit, a send scheduled for later, an unsupported channel. While this field is not empty, approval is closed; the screen shows the request that does not fit and the available fields, and the marketer corrects the brief. An empty condition list is rejected too; sending to everyone can only be requested explicitly with `all_users`.
+**Decision:** Claude returns requests that cannot be met in a separate `unsupported` field: a segment condition that does not fit, a send scheduled for later, an unsupported channel. While this field is not empty, approval is closed; the screen shows the request that does not fit and the available fields, and the marketer corrects the brief. An empty condition list is rejected too; sending to everyone can only be requested explicitly with `all_users`. Such a brief is not saved as a campaign, so the backend has nothing that could be approved.
 
 **Why:** A dropped condition does not narrow the audience, it widens it. If the VIP condition in a brief for "VIP customers in Istanbul" is silently dropped, the message goes to all of Istanbul.
 

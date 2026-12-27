@@ -134,7 +134,7 @@ func TestSeedDataFitsTheRule(t *testing.T) {
 		t.Fatalf("read cities: %v", err)
 	}
 	for _, city := range seeded {
-		if !provinces[city] {
+		if !slices.Contains(Cities, city) {
 			t.Errorf("the seed uses the city %q, which a rule cannot select", city)
 		}
 	}

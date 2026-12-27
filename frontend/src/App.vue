@@ -1,26 +1,21 @@
 <script setup lang="ts">
 import { onMounted, ref } from 'vue'
+import { usesMockLLM } from './api'
+import BriefScreen from './BriefScreen.vue'
 
-const status = ref('API kontrol ediliyor…')
+const notice = ref('')
 
 onMounted(async () => {
-  status.value = (await isApiReady()) ? 'API hazır' : 'API’ye ulaşılamıyor'
+  const mock = await usesMockLLM()
+  if (mock === null) notice.value = 'API’ye ulaşılamıyor.'
+  else if (mock) notice.value = 'Sahte LLM çalışıyor: sonuçlar Claude’dan gelmiyor.'
 })
-
-async function isApiReady(): Promise<boolean> {
-  try {
-    const response = await fetch('/healthz')
-    const body = await response.json()
-    return response.ok && body.status === 'ok'
-  } catch {
-    return false
-  }
-}
 </script>
 
 <template>
   <main>
     <h1>Smart Campaign Composer</h1>
-    <p role="status">{{ status }}</p>
+    <p v-if="notice" class="notice" role="status">{{ notice }}</p>
+    <BriefScreen />
   </main>
 </template>
