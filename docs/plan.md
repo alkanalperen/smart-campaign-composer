@@ -10,7 +10,7 @@ Each step is a small diff with its own test. Once the diff has been read and app
 - [x] 0. Documents: case, decisions, plan, `.gitignore`. First commit.
 - [x] 1. Skeleton: `docker compose up` starts the API, the worker, the mock provider, Postgres and the interface. `make test` needs only Docker.
 - [x] 2. Data: a seed of 5,000 users, some of them sharing a phone number or email address, with cart and purchase events and channel consents.
-- [ ] 3. Rule: the JSON rule is validated, translated into a parameterized query, and the number of addresses per channel is returned.
+- [x] 3. Rule: the JSON rule is validated, translated into a parameterized query, and the number of addresses per channel is returned.
 
 **27 December, flow**
 - [ ] 4. Brief screen: the rule from the mock LLM is shown in readable form with the number of addresses. A request that does not fit closes approval.
