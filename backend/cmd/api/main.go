@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/signal"
 	"syscall"
+	"time"
 
 	"smartcampaign/internal/api"
 	"smartcampaign/internal/db"
@@ -37,7 +38,7 @@ func run(ctx context.Context) error {
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", health.Handler(pool.Ping))
-	mux.Handle("/api/", api.New(pool, llm.Mock{}))
+	mux.Handle("/api/", api.New(pool, llm.Mock{Delay: 40 * time.Millisecond}))
 
 	slog.Info("api listening", "addr", addr)
 	return httpserver.Run(ctx, addr, mux)

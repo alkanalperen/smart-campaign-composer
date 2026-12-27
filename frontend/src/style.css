@@ -137,3 +137,72 @@ button:disabled {
   color: var(--problem);
   font-weight: 600;
 }
+
+.field {
+  margin-top: 1rem;
+}
+
+textarea[aria-invalid='true'] {
+  border-color: var(--problem);
+}
+
+.check {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 0.75rem;
+  font-size: 0.875rem;
+}
+
+.count,
+.save-state {
+  color: var(--muted);
+}
+
+.count {
+  white-space: nowrap;
+}
+
+.save-state {
+  align-self: center;
+}
+
+.problem-text {
+  color: var(--problem);
+}
+
+.choices {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem 1rem;
+  margin: 0 0 1rem;
+  padding: 0;
+  border: 0;
+}
+
+.choices label {
+  font-weight: 400;
+}
+
+.message {
+  max-width: 24rem;
+  padding: 0.75rem 1rem;
+  border-radius: 1rem 1rem 1rem 0.25rem;
+  background: #e8f1e6;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.message.email {
+  max-width: none;
+  margin-top: 1rem;
+  border: 1px solid var(--line);
+  border-radius: 0.5rem;
+  background: #fff;
+}
+
+.message.email strong {
+  display: block;
+  margin-bottom: 0.75rem;
+  padding-bottom: 0.75rem;
+  border-bottom: 1px solid var(--line);
+}

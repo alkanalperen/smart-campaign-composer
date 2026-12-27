@@ -1,5 +1,5 @@
-// Package llm turns a marketer's brief into structured data with a language
-// model. What the model returns is untrusted: it is checked here before the rest
+// Package llm turns a marketer's brief into an audience rule and texts with a
+// language model. What the model returns is untrusted: it is checked here before the rest
 // of the backend sees it.
 package llm
 
@@ -9,6 +9,7 @@ import (
 	"encoding/json/v2"
 	"errors"
 	"fmt"
+	"iter"
 	"slices"
 
 	"smartcampaign/internal/contact"
@@ -20,6 +21,10 @@ type Model interface {
 	// ReadBrief returns the model's reading of the brief as unchecked JSON:
 	// {"rule": {...}, "channels": [...], "unsupported": [...]}.
 	ReadBrief(ctx context.Context, brief string) ([]byte, error)
+
+	// WriteContent returns the texts of a campaign piece by piece. Together the
+	// pieces are the unchecked JSON of a content.Content. An error ends them.
+	WriteContent(ctx context.Context, request ContentRequest) iter.Seq2[string, error]
 }
 
 // Reading is what a brief asks for.

@@ -53,3 +53,95 @@ export async function usesMockLLM(): Promise<boolean | null> {
     return null
   }
 }
+
+export interface Content {
+  sms: string
+  email_subject: string
+  email_body: string
+}
+
+export interface Problem {
+  field: keyof Content
+  code: 'empty' | 'too_long' | 'unknown_variable'
+}
+
+/** The saved texts, checked by the backend. */
+export interface Review {
+  content: Content
+  problems: Problem[]
+  /** Characters in each text once the longest first name is filled in. */
+  lengths: Record<keyof Content, number>
+  previews: { named: Content; unnamed: Content }
+}
+
+export type WriteResult =
+  | { kind: 'done'; review: Review }
+  | { kind: 'failed'; reason: 'llm_failed' | 'unavailable' }
+
+/** Lets the LLM write the texts. show gets everything written so far. */
+export async function writeContent(
+  campaignId: string,
+  show: (soFar: Content) => void,
+  signal: AbortSignal,
+): Promise<WriteResult> {
+  try {
+    const response = await fetch(`/api/campaigns/${campaignId}/content`, { method: 'POST', signal })
+    if (!response.headers.get('Content-Type')?.startsWith('text/event-stream')) {
+      const body = await response.json()
+      return { kind: 'failed', reason: body.error === 'llm_failed' ? 'llm_failed' : 'unavailable' }
+    }
+    for await (const { event, data } of readEvents(response)) {
+      if (event === 'text') show(data as Content)
+      if (event === 'done') return { kind: 'done', review: data as Review }
+      if (event === 'error') {
+        const { error } = data as { error: string }
+        return { kind: 'failed', reason: error === 'llm_failed' ? 'llm_failed' : 'unavailable' }
+      }
+    }
+  } catch {
+    // The network failed, or something other than the API answered.
+  }
+  // Also reached when the stream breaks off without a last event.
+  return { kind: 'failed', reason: 'unavailable' }
+}
+
+/** Saves the marketer's version. Resolves with null if that fails. */
+export async function saveContent(campaignId: string, content: Content): Promise<Review | null> {
+  try {
+    const response = await fetch(`/api/campaigns/${campaignId}/content`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(content),
+    })
+    const body = await response.json()
+    return response.ok ? body : null
+  } catch {
+    return null
+  }
+}
+
+// EventSource can only send GET requests, so the events are read by hand. Our API
+// sends exactly one "event" and one "data" line per event.
+async function* readEvents(response: Response) {
+  if (!response.body) return
+  const reader = response.body.pipeThrough(new TextDecoderStream()).getReader()
+  let unread = ''
+  try {
+    while (true) {
+      const { done, value } = await reader.read()
+      if (done) return
+      unread += value
+      const events = unread.split('\n\n')
+      unread = events.pop() ?? ''
+      for (const text of events) {
+        const [event = '', data = ''] = text.split('\n')
+        yield {
+          event: event.replace('event: ', ''),
+          data: JSON.parse(data.replace('data: ', '')) as unknown,
+        }
+      }
+    }
+  } finally {
+    await reader.cancel()
+  }
+}

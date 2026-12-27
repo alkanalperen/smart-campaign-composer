@@ -146,3 +146,15 @@ Key technical decisions, why they were made, the alternatives considered, and wh
 - golang-migrate: equally capable, but a migration that fails halfway leaves the database marked as dirty and has to be repaired by hand.
 
 **Cost:** One more service and one more dependency. The events age with the database: on a volume that is weeks old, "last 30 days" selects fewer people until the volume is deleted.
+
+## 13. Text limits count the longest first name
+
+**Decision:** The limits (SMS 160, email subject 80 characters) apply to the text after `{{first_name}}` is filled in. The variable counts as long as the longest first name in the user table, and at least as long as the fallback "Değerli müşterimiz". `{{first_name}}` is the only variable; any other curly brace is a problem. All texts are plain text. An edited text is saved even with a problem in it, and only approval requires texts without problems.
+
+**Why:** The marketer sees one text, but every recipient gets another one. If it fits with the longest name, it fits for everyone, and no message has to be cut or dropped after approval.
+
+**Alternatives:**
+- Count the text as written: simple, but a long name pushes some messages over the limit after approval.
+- Check only the recipients of the campaign: more room for text, but the limit then changes with the audience.
+
+**Cost:** One very long name shortens every text. Characters are counted, not SMS segments: a real operator splits a text with Turkish letters such as "ş" after 70 characters and charges for each part.

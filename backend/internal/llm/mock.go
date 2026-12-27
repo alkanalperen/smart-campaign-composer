@@ -3,19 +3,26 @@ package llm
 import (
 	"context"
 	"encoding/json/v2"
+	"iter"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
+	"time"
 	"unicode"
 
 	"smartcampaign/internal/contact"
+	"smartcampaign/internal/content"
 	"smartcampaign/internal/segment"
 )
 
 // Mock stands in for Claude when there is no API key. It looks for a few Turkish
 // phrases and does not understand language. When it recognizes a topic but not
 // the request, it reports the request as unsupported instead of guessing.
-type Mock struct{}
+type Mock struct {
+	// Delay is the pause between two pieces of text. It makes the stream visible.
+	Delay time.Duration
+}
 
 // The patterns below run on folded text: lowercase, without Turkish letters.
 var (
@@ -113,6 +120,50 @@ func (Mock) ReadBrief(_ context.Context, brief string) ([]byte, error) {
 		"channels":    channels,
 		"unsupported": unsupported,
 	})
+}
+
+var discountPattern = regexp.MustCompile(`%\s?(\d{1,2})\b|\b(?:yuzde) (\d{1,2})\b`)
+
+// WriteContent implements Model. It fills a fixed text with the discount from the
+// brief.
+func (m Mock) WriteContent(ctx context.Context, request ContentRequest) iter.Seq2[string, error] {
+	text := fold(request.Brief)
+	offer := "sana özel bir sürprizimiz var"
+	if match := discountPattern.FindStringSubmatch(text); match != nil {
+		offer = "%" + match[1] + match[2] + " indirim seni bekliyor"
+	}
+	reminder := ""
+	if cartTopic.MatchString(text) {
+		reminder = "Sepetindeki ürünleri unutma. "
+	}
+	var texts content.Content
+	if slices.Contains(request.Channels, contact.SMS) {
+		texts.SMS = "Merhaba {{first_name}}, " + offer + "! " + reminder + "Kaçırma."
+	}
+	if slices.Contains(request.Channels, contact.Email) {
+		texts.EmailSubject = "{{first_name}}, " + offer
+		texts.EmailBody = "Merhaba {{first_name}},\n\n" + reminder + "Bugün " + offer +
+			".\n\nBu metni sahte LLM yazdı. Göndermeden önce düzenleyebilirsin.\n\nSevgiler"
+	}
+
+	return func(yield func(string, error) bool) {
+		answer, err := json.Marshal(texts)
+		if err != nil {
+			yield("", err)
+			return
+		}
+		for piece := range slices.Chunk([]rune(string(answer)), 12) {
+			select {
+			case <-ctx.Done():
+				yield("", ctx.Err())
+				return
+			case <-time.After(m.Delay):
+			}
+			if !yield(string(piece), nil) {
+				return
+			}
+		}
+	}
 }
 
 func condition(field, operator string, value any) segment.Condition {

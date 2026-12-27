@@ -2,14 +2,17 @@
 package api
 
 import (
+	"context"
 	"encoding/json/v2"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"smartcampaign/internal/campaign"
+	"smartcampaign/internal/content"
 	"smartcampaign/internal/llm"
 )
 
@@ -27,6 +30,8 @@ func New(pool *pgxpool.Pool, model llm.Model) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /api/settings", s.settings)
 	mux.HandleFunc("POST /api/campaigns", s.createCampaign)
+	mux.HandleFunc("POST /api/campaigns/{id}/content", s.writeContent)
+	mux.HandleFunc("PUT /api/campaigns/{id}/content", s.saveContent)
 	return mux
 }
 
@@ -54,14 +59,93 @@ func (s server) createCampaign(w http.ResponseWriter, r *http.Request) {
 		respond(w, http.StatusUnprocessableEntity, map[string]any{
 			"error": "unsupported", "unsupported": unsupported.Requests,
 		})
-	case errors.Is(err, campaign.ErrInvalidBrief):
-		respondError(w, http.StatusBadRequest, "invalid_brief")
-	case errors.Is(err, campaign.ErrModel):
-		slog.Error("create campaign", "error", err)
-		respondError(w, http.StatusBadGateway, "llm_failed")
 	default:
-		slog.Error("create campaign", "error", err)
-		respondError(w, http.StatusInternalServerError, "internal")
+		status, code := explain(err)
+		respondError(w, status, code)
+	}
+}
+
+// writeContent streams the texts while the model writes them. Each "text" event
+// carries everything written so far. The last event is "done" with the review or
+// "error" with a code. A failure before the first text is a normal response.
+func (s server) writeContent(w http.ResponseWriter, r *http.Request) {
+	events := eventStream{w: w}
+	review, err := campaign.WriteContent(r.Context(), s.pool, s.model, r.PathValue("id"),
+		func(soFar content.Content) { events.send("text", soFar) })
+	if err == nil {
+		events.send("done", review)
+		return
+	}
+
+	status, code := explain(err)
+	if events.started {
+		events.send("error", map[string]string{"error": code})
+		return
+	}
+	respondError(w, status, code)
+}
+
+func (s server) saveContent(w http.ResponseWriter, r *http.Request) {
+	var edited content.Content
+	if err := json.UnmarshalRead(http.MaxBytesReader(w, r.Body, maxBodyBytes), &edited); err != nil {
+		respondError(w, http.StatusBadRequest, "invalid_request")
+		return
+	}
+	review, err := campaign.SaveContent(r.Context(), s.pool, r.PathValue("id"), edited)
+	if err != nil {
+		status, code := explain(err)
+		respondError(w, status, code)
+		return
+	}
+	respond(w, http.StatusOK, review)
+}
+
+// explain returns the status and the code for an error, and logs the errors that
+// are not the caller's fault.
+func explain(err error) (status int, code string) {
+	switch {
+	case errors.Is(err, context.Canceled):
+		// The caller gave up. Nobody reads this response.
+		return http.StatusServiceUnavailable, "cancelled"
+	case errors.Is(err, campaign.ErrInvalidBrief):
+		return http.StatusBadRequest, "invalid_brief"
+	case errors.Is(err, campaign.ErrNotFound):
+		return http.StatusNotFound, "not_found"
+	case errors.Is(err, campaign.ErrModel):
+		slog.Error("language model", "error", err)
+		return http.StatusBadGateway, "llm_failed"
+	default:
+		slog.Error("request failed", "error", err)
+		return http.StatusInternalServerError, "internal"
+	}
+}
+
+// eventStream writes server-sent events.
+type eventStream struct {
+	w       http.ResponseWriter
+	started bool
+}
+
+func (s *eventStream) send(event string, data any) {
+	if !s.started {
+		s.started = true
+		s.w.Header().Set("Content-Type", "text/event-stream")
+		s.w.Header().Set("Cache-Control", "no-store")
+		// nginx would otherwise collect the events and pass them on together.
+		s.w.Header().Set("X-Accel-Buffering", "no")
+	}
+
+	// The JSON is a single line, so it fits into one data field.
+	encoded, err := json.Marshal(data)
+	if err == nil {
+		_, err = fmt.Fprintf(s.w, "event: %s\ndata: %s\n\n", event, encoded)
+	}
+	if err == nil {
+		err = http.NewResponseController(s.w).Flush()
+	}
+	if err != nil {
+		// If the client is gone, the request context ends the work.
+		slog.Warn("write event", "event", event, "error", err)
 	}
 }
 

@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 import { createCampaign, type Channel, type CreateResult } from './api'
+import ContentEditor from './ContentEditor.vue'
 import { describeRule } from './ruleText'
 
 const example =
@@ -41,17 +42,23 @@ function useExample() {
   <form class="card" @submit.prevent="submit">
     <label for="brief">Kampanyanı anlat</label>
     <p class="hint">Kime, hangi kanaldan, ne göndermek istediğini yaz.</p>
-    <!-- A result belongs to the text it was made from, so editing clears it. -->
+    <!--
+      A result belongs to the text it was made from. Editing clears an error, but a
+      campaign holds edited messages, so the brief is locked until it is given up.
+    -->
     <textarea
       id="brief"
       v-model="brief"
       rows="4"
       maxlength="1000"
       :placeholder="example"
-      :readonly="loading"
+      :readonly="loading || result?.kind === 'created'"
       @input="result = null"
     ></textarea>
-    <div class="actions">
+    <div v-if="result?.kind === 'created'" class="actions">
+      <button type="button" class="secondary" @click="result = null">Brief’i değiştir</button>
+    </div>
+    <div v-else class="actions">
       <button type="submit" :disabled="loading || !brief.trim()">
         {{ loading ? 'Kitle çıkarılıyor…' : 'Kitleyi çıkar' }}
       </button>
@@ -99,4 +106,11 @@ function useExample() {
       </button>
     </section>
   </div>
+
+  <ContentEditor
+    v-if="result?.kind === 'created' && !reachesNobody"
+    :key="result.campaign.id"
+    :campaign-id="result.campaign.id"
+    :channels="result.campaign.channels"
+  />
 </template>

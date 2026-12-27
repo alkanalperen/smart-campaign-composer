@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json/v2"
 	"errors"
+	"fmt"
+	"iter"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -11,6 +13,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"smartcampaign/internal/campaign"
 	"smartcampaign/internal/db/dbtest"
 	"smartcampaign/internal/llm"
 )
@@ -25,6 +28,14 @@ func (m fakeModel) ReadBrief(context.Context, string) ([]byte, error) {
 	return []byte(m.answer), m.err
 }
 
+func (m fakeModel) WriteContent(context.Context, llm.ContentRequest) iter.Seq2[string, error] {
+	return func(yield func(string, error) bool) {
+		if m.answer == "" || yield(m.answer, nil) {
+			yield("", m.err)
+		}
+	}
+}
+
 func TestCreateCampaign(t *testing.T) {
 	pool := dbtest.New(t)
 	_, err := pool.Exec(t.Context(), `
@@ -35,7 +46,7 @@ func TestCreateCampaign(t *testing.T) {
 		t.Fatalf("insert users: %v", err)
 	}
 
-	response := post(t, pool, llm.Mock{}, `{"brief":"  Van'daki kullanıcılara yaz  "}`)
+	response := call(t, pool, llm.Mock{}, http.MethodPost, "/api/campaigns", `{"brief":"  Van'daki kullanıcılara yaz  "}`)
 
 	if response.Code != http.StatusCreated {
 		t.Fatalf("code = %d, body = %s", response.Code, response.Body)
@@ -94,7 +105,7 @@ func TestCreateCampaignRefuses(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			pool := dbtest.New(t)
 
-			response := post(t, pool, tt.model, tt.body)
+			response := call(t, pool, tt.model, http.MethodPost, "/api/campaigns", tt.body)
 
 			if response.Code != tt.wantCode {
 				t.Errorf("code = %d, want %d", response.Code, tt.wantCode)
@@ -126,10 +137,164 @@ func TestSettingsReportMockLLM(t *testing.T) {
 	}
 }
 
-func post(t *testing.T, pool *pgxpool.Pool, model llm.Model, body string) *httptest.ResponseRecorder {
+const (
+	unknownID = "00000000-0000-0000-0000-000000000000"
+
+	smsReview = `{"content":{"sms":"Selam {{first_name}}","email_subject":"","email_body":""},"problems":[],` +
+		`"lengths":{"sms":24,"email_subject":0,"email_body":0},"previews":{` +
+		`"named":{"sms":"Selam Ayşe","email_subject":"","email_body":""},` +
+		`"unnamed":{"sms":"Selam Değerli müşterimiz","email_subject":"","email_body":""}}}`
+)
+
+func TestWriteContentStreamsAndSaves(t *testing.T) {
+	pool := dbtest.New(t)
+	id := insertCampaign(t, pool)
+
+	response := call(t, pool, streamingModel{"{\"sms\":\"Selam ", "{{first_name}}\"}"}, http.MethodPost, "/api/campaigns/"+id+"/content", "")
+
+	if got := response.Header().Get("Content-Type"); response.Code != http.StatusOK || got != "text/event-stream" {
+		t.Errorf("code = %d, content type = %q", response.Code, got)
+	}
+	if got := response.Header().Get("X-Accel-Buffering"); got != "no" {
+		t.Errorf("X-Accel-Buffering = %q, nginx would hold the events back", got)
+	}
+	if !response.Flushed {
+		t.Error("the events were not flushed")
+	}
+	want := "event: text\ndata: {\"sms\":\"Selam \",\"email_subject\":\"\",\"email_body\":\"\"}\n\n" +
+		"event: done\ndata: " + smsReview + "\n\n"
+	if got := response.Body.String(); got != want {
+		t.Errorf("body = %s\nwant   %s", got, want)
+	}
+	if got := savedSMS(t, pool, id); got != "Selam {{first_name}}" {
+		t.Errorf("saved SMS = %q", got)
+	}
+}
+
+func TestWriteContentReportsFailure(t *testing.T) {
+	pool := dbtest.New(t)
+	id := insertCampaign(t, pool)
+	broken := errors.New("secret detail")
+
+	tests := map[string]struct {
+		id       string
+		model    llm.Model
+		wantCode int
+		wantEnd  string
+	}{
+		"before the first text": {id, fakeModel{err: broken}, http.StatusBadGateway, `{"error":"llm_failed"}`},
+		"after the first text":  {id, fakeModel{`{"sms":"Sel`, broken}, http.StatusOK, "event: error\ndata: {\"error\":\"llm_failed\"}\n\n"},
+		"unknown campaign":      {unknownID, llm.Mock{}, http.StatusNotFound, `{"error":"not_found"}`},
+		"id that is not a UUID": {"1", llm.Mock{}, http.StatusNotFound, `{"error":"not_found"}`},
+	}
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			response := call(t, pool, tt.model, http.MethodPost, "/api/campaigns/"+tt.id+"/content", "")
+			if response.Code != tt.wantCode {
+				t.Errorf("code = %d, want %d", response.Code, tt.wantCode)
+			}
+			if got := response.Body.String(); !strings.HasSuffix(got, tt.wantEnd) {
+				t.Errorf("body = %s, want it to end with %s", got, tt.wantEnd)
+			}
+			if got := savedSMS(t, pool, id); got != "" {
+				t.Errorf("SMS %q was saved", got)
+			}
+		})
+	}
+}
+
+func TestSaveContent(t *testing.T) {
+	pool := dbtest.New(t)
+	id := insertCampaign(t, pool)
+
+	// The campaign has no email, so its text is dropped.
+	response := call(t, pool, nil, http.MethodPut, "/api/campaigns/"+id+"/content",
+		`{"sms":" Selam {{first_name}} ","email_subject":"x","email_body":"y"}`)
+	if got := response.Body.String(); response.Code != http.StatusOK || got != smsReview {
+		t.Errorf("code = %d, body = %s\nwant %s", response.Code, got, smsReview)
+	}
+
+	// A text with a problem is saved as well, so that no edit is lost.
+	response = call(t, pool, nil, http.MethodPut, "/api/campaigns/"+id+"/content", `{"sms":"Selam {{name}}"}`)
+	if got := response.Body.String(); !strings.Contains(got, `"problems":[{"field":"sms","code":"unknown_variable"}]`) {
+		t.Errorf("body = %s, want the unknown variable as a problem", got)
+	}
+	if got := savedSMS(t, pool, id); got != "Selam {{name}}" {
+		t.Errorf("saved SMS = %q", got)
+	}
+
+	// The longest name in the user table counts, not only the fallback.
+	if _, err := pool.Exec(t.Context(), "insert into users values (1, repeat('a', 160), 'Van')"); err != nil {
+		t.Fatalf("insert user: %v", err)
+	}
+	response = call(t, pool, nil, http.MethodPut, "/api/campaigns/"+id+"/content", `{"sms":"{{first_name}}!"}`)
+	if got := response.Body.String(); !strings.Contains(got, `"problems":[{"field":"sms","code":"too_long"}]`) {
+		t.Errorf("body = %s, want a text that is too long", got)
+	}
+}
+
+// Giving up a campaign cancels the model. That is not a failure of the model.
+func TestExplainCancelledRequest(t *testing.T) {
+	err := fmt.Errorf("%w: %w", campaign.ErrModel, context.Canceled)
+	if _, code := explain(err); code != "cancelled" {
+		t.Errorf("code = %q, want cancelled", code)
+	}
+}
+
+func TestSaveContentRefuses(t *testing.T) {
+	pool := dbtest.New(t)
+	for name, tt := range map[string]struct {
+		id, body string
+		wantCode int
+	}{
+		"unknown campaign":        {unknownID, `{"sms":"a"}`, http.StatusNotFound},
+		"a body that is not JSON": {insertCampaign(t, pool), `a`, http.StatusBadRequest},
+	} {
+		if response := call(t, pool, nil, http.MethodPut, "/api/campaigns/"+tt.id+"/content", tt.body); response.Code != tt.wantCode {
+			t.Errorf("%s: code = %d, want %d", name, response.Code, tt.wantCode)
+		}
+	}
+}
+
+// streamingModel writes the content in the given pieces.
+type streamingModel []string
+
+func (streamingModel) ReadBrief(context.Context, string) ([]byte, error) { return nil, nil }
+
+func (m streamingModel) WriteContent(context.Context, llm.ContentRequest) iter.Seq2[string, error] {
+	return func(yield func(string, error) bool) {
+		for _, piece := range m {
+			if !yield(piece, nil) {
+				return
+			}
+		}
+	}
+}
+
+// insertCampaign adds a campaign that goes out by SMS only.
+func insertCampaign(t *testing.T, pool *pgxpool.Pool) (id string) {
+	t.Helper()
+	err := pool.QueryRow(t.Context(), `insert into campaigns (brief, rule, channels)
+		values ('brief', '{"all_users":true,"conditions":[]}', '{sms}') returning id::text`).Scan(&id)
+	if err != nil {
+		t.Fatalf("insert campaign: %v", err)
+	}
+	return id
+}
+
+func savedSMS(t *testing.T, pool *pgxpool.Pool, id string) (sms string) {
+	t.Helper()
+	err := pool.QueryRow(t.Context(), "select coalesce(content->>'sms', '') from campaigns where id = $1", id).Scan(&sms)
+	if err != nil {
+		t.Fatalf("read saved SMS: %v", err)
+	}
+	return sms
+}
+
+func call(t *testing.T, pool *pgxpool.Pool, model llm.Model, method, path, body string) *httptest.ResponseRecorder {
 	t.Helper()
 	response := httptest.NewRecorder()
-	request := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/api/campaigns", strings.NewReader(body))
+	request := httptest.NewRequestWithContext(t.Context(), method, path, strings.NewReader(body))
 	New(pool, model).ServeHTTP(response, request)
 	return response
 }

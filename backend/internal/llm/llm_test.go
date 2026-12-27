@@ -3,6 +3,7 @@ package llm
 import (
 	"context"
 	"errors"
+	"iter"
 	"slices"
 	"strings"
 	"testing"
@@ -14,6 +15,8 @@ import (
 type answer string
 
 func (a answer) ReadBrief(context.Context, string) ([]byte, error) { return []byte(a), nil }
+
+func (answer) WriteContent(context.Context, ContentRequest) iter.Seq2[string, error] { return nil }
 
 const van = `{"all_users":false,"conditions":[{"field":"city","operator":"in","value":["Van"]}]}`
 
@@ -69,13 +72,16 @@ func TestReadBriefRejectsBadAnswer(t *testing.T) {
 	}
 }
 
-type failing struct{ err error }
+type failing struct {
+	Model
+	err error
+}
 
 func (f failing) ReadBrief(context.Context, string) ([]byte, error) { return nil, f.err }
 
 func TestReadBriefReportsModelFailure(t *testing.T) {
 	want := errors.New("overloaded")
-	if _, err := ReadBrief(t.Context(), failing{want}, ""); !errors.Is(err, want) {
+	if _, err := ReadBrief(t.Context(), failing{err: want}, ""); !errors.Is(err, want) {
 		t.Errorf("error = %v, want %v", err, want)
 	}
 }

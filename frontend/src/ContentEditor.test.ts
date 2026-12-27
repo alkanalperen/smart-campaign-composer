@@ -1,0 +1,253 @@
+import { flushPromises, mount } from '@vue/test-utils'
+import { afterEach, beforeEach, expect, test, vi } from 'vitest'
+import type { Content, Problem, Review } from './api'
+import ContentEditor from './ContentEditor.vue'
+
+const texts = (sms: string): Content => ({ sms, email_subject: 'Konu', email_body: 'Metin' })
+
+const reviewOf = (content: Content, problems: Problem[] = []): Review => ({
+  content,
+  problems,
+  lengths: { sms: 42, email_subject: 4, email_body: 5 },
+  previews: { named: texts('Selam Ayşe'), unnamed: texts('Selam Değerli müşterimiz') },
+})
+
+/** An event stream that the test feeds piece by piece. */
+function openStream() {
+  let controller!: ReadableStreamDefaultController<Uint8Array>
+  const body = new ReadableStream<Uint8Array>({ start: (c) => void (controller = c) })
+  return {
+    response: new Response(body, { headers: { 'Content-Type': 'text/event-stream' } }),
+    async send(text: string) {
+      // Single bytes: neither an event nor a letter may depend on arriving whole.
+      for (const byte of new TextEncoder().encode(text)) controller.enqueue(Uint8Array.of(byte))
+      await settle()
+    },
+    async close() {
+      controller.close()
+      await settle()
+    },
+  }
+}
+
+const event = (name: string, data: unknown) => `event: ${name}\ndata: ${JSON.stringify(data)}\n\n`
+
+// Taken before the tests replace the timers. Reading a stream takes several turns
+// of the real event loop.
+const realSetTimeout = globalThis.setTimeout
+
+async function settle() {
+  for (let i = 0; i < 5; i++) {
+    await vi.advanceTimersByTimeAsync(0)
+    await new Promise((resolve) => realSetTimeout(resolve, 0))
+  }
+  await flushPromises()
+}
+
+beforeEach(() => void vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] }))
+afterEach(() => void vi.useRealTimers())
+
+async function startWriting(channels: ('sms' | 'email')[] = ['sms', 'email']) {
+  const stream = openStream()
+  const fetch = vi.fn(async (_url: string, _options: RequestInit): Promise<Response> => stream.response)
+  vi.stubGlobal('fetch', fetch)
+  const editor = mount(ContentEditor, { props: { campaignId: '7', channels } })
+  await editor.get('button').trigger('click')
+  await settle()
+  const sms = () => editor.get<HTMLTextAreaElement>('#sms')
+  return { editor, stream, fetch, sms }
+}
+
+async function openWritten(review = reviewOf(texts('Selam'))) {
+  const opened = await startWriting()
+  await opened.stream.send(event('done', review))
+  opened.fetch.mockClear()
+  return opened
+}
+
+test('shows the text while it is written, then the checked text', async () => {
+  const { editor, stream, fetch, sms } = await startWriting()
+  expect(fetch).toHaveBeenCalledWith('/api/campaigns/7/content', expect.objectContaining({ method: 'POST' }))
+
+  await stream.send(event('text', texts('Şu')))
+  expect(sms().element.value).toBe('Şu')
+  expect(sms().attributes()).toHaveProperty('readonly')
+  await stream.send(event('text', texts('Şu an')))
+  expect(sms().element.value).toBe('Şu an')
+  expect(editor.find('[data-test="preview"]').exists()).toBe(false)
+
+  await stream.send(event('done', reviewOf(texts('Şu an bitti'))))
+  expect(sms().element.value).toBe('Şu an bitti')
+  expect(sms().attributes()).not.toHaveProperty('readonly')
+  expect(editor.get('#sms-check').text()).toBe('42 / 160')
+})
+
+test('previews both kinds of recipients', async () => {
+  const { editor } = await openWritten()
+  expect(editor.get('[data-test="sms-preview"]').text()).toBe('Selam Ayşe')
+
+  await editor.get('input[value="unnamed"]').setValue()
+
+  expect(editor.get('[data-test="sms-preview"]').text()).toBe('Selam Değerli müşterimiz')
+})
+
+test('shows only the fields of the selected channel', async () => {
+  const { editor, stream } = await startWriting(['sms'])
+  await stream.send(event('done', reviewOf(texts('Selam'))))
+  expect(editor.findAll('textarea').map((field) => field.attributes('id'))).toEqual(['sms'])
+  expect(editor.find('[data-test="email-preview"]').exists()).toBe(false)
+})
+
+test('saves an edit after a pause and shows its problems', async () => {
+  const { editor, fetch, sms } = await openWritten()
+  const problems: Problem[] = [{ field: 'sms', code: 'unknown_variable' }]
+  fetch.mockImplementation(async () => Response.json(reviewOf(texts('{{ad}}'), problems)))
+
+  await sms().setValue('{{a')
+  await vi.advanceTimersByTimeAsync(300)
+  await sms().setValue('{{ad}}')
+  await vi.advanceTimersByTimeAsync(300)
+  expect(fetch).not.toHaveBeenCalled()
+  expect(editor.get('[role="status"]').text()).toBe('Kaydediliyor…')
+
+  await vi.advanceTimersByTimeAsync(100)
+  await settle()
+  expect(fetch).toHaveBeenCalledOnce()
+  expect(fetch.mock.calls[0]?.[1]).toMatchObject({ method: 'PUT', body: JSON.stringify(texts('{{ad}}')) })
+  expect(editor.get('[role="status"]').text()).toBe('Kaydedildi')
+  expect(editor.get('#sms-check').text()).toContain('Süslü parantez')
+  expect(sms().attributes('aria-invalid')).toBe('true')
+})
+
+// Two requests at once could arrive in the wrong order and keep the older text.
+test('sends text typed during a save only after that save', async () => {
+  const { editor, fetch, sms } = await openWritten()
+  const answers: ((response: Response) => void)[] = []
+  fetch.mockImplementation(() => new Promise((resolve) => answers.push(resolve)))
+
+  await sms().setValue('bir')
+  await vi.advanceTimersByTimeAsync(400)
+  await sms().setValue('iki')
+  await vi.advanceTimersByTimeAsync(400)
+  expect(fetch).toHaveBeenCalledOnce()
+
+  answers[0]?.(Response.json(reviewOf(texts('bir'))))
+  await settle()
+  expect(fetch).toHaveBeenCalledTimes(2)
+  expect(fetch.mock.calls[1]?.[1].body).toBe(JSON.stringify(texts('iki')))
+  expect(sms().element.value).toBe('iki')
+  expect(editor.get('[role="status"]').text()).toBe('Kaydediliyor…')
+
+  answers[1]?.(Response.json(reviewOf(texts('iki'))))
+  await settle()
+  expect(editor.get('[role="status"]').text()).toBe('Kaydedildi')
+})
+
+test('says that a save failed and saves again on request', async () => {
+  const { editor, fetch, sms } = await openWritten()
+  fetch.mockImplementationOnce(async () => Response.json({ error: 'internal' }, { status: 500 }))
+  await sms().setValue('yeni')
+  await vi.advanceTimersByTimeAsync(400)
+  await settle()
+  expect(editor.get('[role="status"]').text()).toBe('Kaydedilemedi')
+
+  fetch.mockImplementation(async () => Response.json(reviewOf(texts('yeni'))))
+  await editor.findAll('button').find((button) => button.text() === 'Yeniden kaydet')?.trigger('click')
+  await settle()
+  expect(editor.get('[role="status"]').text()).toBe('Kaydedildi')
+})
+
+test.each<[string, (stream: ReturnType<typeof openStream>) => Promise<void>, string]>([
+  ['the LLM fails', (stream) => stream.send(event('error', { error: 'llm_failed' })), 'üretilemedi'],
+  ['the stream breaks off', (stream) => stream.close(), 'ulaşılamadı'],
+])('offers another try when %s', async (_, fail, message) => {
+  const { editor, stream } = await startWriting()
+  await stream.send(event('text', texts('Yar')))
+
+  await fail(stream)
+
+  expect(editor.get('[role="alert"]').text()).toContain(message)
+  expect(editor.find('textarea').exists()).toBe(false)
+  expect(editor.get('button').text()).toBe('Mesajları üret')
+})
+
+test('asks before it replaces edited texts, and keeps them if writing fails', async () => {
+  const { editor, fetch, sms } = await openWritten()
+  fetch.mockImplementation(async () => Response.json(reviewOf(texts('benim metnim'))))
+  await sms().setValue('benim metnim')
+  await vi.advanceTimersByTimeAsync(400)
+  await settle()
+  fetch.mockClear()
+  const confirm = vi.fn(() => false)
+  vi.stubGlobal('confirm', confirm)
+
+  await editor.get('.actions button').trigger('click')
+  expect(confirm).toHaveBeenCalledOnce()
+  expect(fetch).not.toHaveBeenCalled()
+
+  confirm.mockReturnValue(true)
+  fetch.mockImplementation(async () => Response.json({ error: 'llm_failed' }, { status: 502 }))
+  await editor.get('.actions button').trigger('click')
+  await settle()
+  expect(editor.get('[role="alert"]').text()).toContain('üretilemedi')
+  expect(sms().element.value).toBe('benim metnim')
+})
+
+// The backend may have saved the new texts before the connection was lost. Without
+// the second save the marketer would approve texts that are not on the screen.
+test('saves the texts on the screen again when rewriting breaks off', async () => {
+  const { editor, fetch, sms } = await openWritten()
+  const stream = openStream()
+  fetch.mockImplementation(async (_url, { method }) =>
+    method === 'POST' ? stream.response : Response.json(reviewOf(texts('Selam'))),
+  )
+  await editor.get('.actions button').trigger('click')
+  await stream.send(event('text', texts('Başka')))
+  expect(sms().element.value).toBe('Başka')
+
+  await stream.close()
+
+  expect(sms().element.value).toBe('Selam')
+  expect(fetch.mock.calls.map(([, options]) => options.method)).toEqual(['POST', 'PUT'])
+  expect(fetch.mock.calls[1]?.[1].body).toBe(JSON.stringify(texts('Selam')))
+  expect(editor.get('[role="status"]').text()).toBe('Kaydedildi')
+})
+
+// Otherwise half a text would overwrite the saved one.
+test('does not save while the LLM is writing, and keeps an unsaved edit', async () => {
+  const { editor, fetch, sms } = await openWritten()
+  vi.stubGlobal('confirm', () => true)
+  const answers: ((response: Response) => void)[] = []
+  fetch.mockImplementation(() => new Promise((resolve) => answers.push(resolve)))
+  await sms().setValue('bir')
+  await vi.advanceTimersByTimeAsync(400)
+  await sms().setValue('iki') // Its timer is still running when the save fails.
+  answers[0]?.(Response.json({ error: 'internal' }, { status: 500 }))
+  await settle()
+
+  const stream = openStream()
+  fetch.mockClear()
+  fetch.mockImplementation(async (_url, { method }) =>
+    method === 'POST' ? stream.response : Response.json(reviewOf(texts('iki'))),
+  )
+  await editor.get('.actions button').trigger('click')
+  await stream.send(event('text', texts('Yar')))
+  await vi.advanceTimersByTimeAsync(400)
+  await settle()
+  expect(fetch).toHaveBeenCalledOnce()
+  expect(editor.findAll('.actions button')).toHaveLength(1)
+
+  await stream.send(event('error', { error: 'llm_failed' }))
+  expect(sms().element.value).toBe('iki')
+  expect(fetch.mock.calls[1]?.[1].body).toBe(JSON.stringify(texts('iki')))
+})
+
+test('stops the LLM when the campaign is given up', async () => {
+  const { editor, fetch } = await startWriting()
+  const signal = fetch.mock.calls[0]?.[1].signal
+  expect(signal?.aborted).toBe(false)
+
+  editor.unmount()
+
+  expect(signal?.aborted).toBe(true)
+})

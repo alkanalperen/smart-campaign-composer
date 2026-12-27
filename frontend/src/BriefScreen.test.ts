@@ -2,6 +2,7 @@ import { mount, type VueWrapper } from '@vue/test-utils'
 import { expect, test, vi } from 'vitest'
 import type { Campaign } from './api'
 import BriefScreen from './BriefScreen.vue'
+import ContentEditor from './ContentEditor.vue'
 
 const campaign: Campaign = {
   id: '1',
@@ -57,6 +58,7 @@ test('warns when the rule reaches nobody', async () => {
     created({ channels: ['sms'], counts: { sms: 0, email: 5 } }),
   )
   await vi.waitFor(() => expect(screen.find('.warning').exists()).toBe(true))
+  expect(screen.findComponent(ContentEditor).exists()).toBe(false)
 })
 
 test('explains what does not fit and shows no audience', async () => {
@@ -95,11 +97,12 @@ test('cannot be submitted while empty or while waiting for an answer', async () 
   let answer = (_: Response) => {}
   const { screen } = await submitBrief(() => new Promise((resolve) => (answer = resolve)))
   const button = screen.get('button[type="submit"]')
+  expect(button.text()).toBe('Kitle çıkarılıyor…')
   expect(button.attributes()).toHaveProperty('disabled')
   // Text edited now would end up above the result of the old text.
   expect(screen.get('textarea').attributes()).toHaveProperty('readonly')
 
-  answer(created())
+  answer(Response.json({ error: 'llm_failed' }, { status: 502 }))
   await vi.waitFor(() => expect(button.attributes()).not.toHaveProperty('disabled'))
 
   await screen.get('textarea').setValue('  ')
@@ -107,14 +110,30 @@ test('cannot be submitted while empty or while waiting for an answer', async () 
 })
 
 // Otherwise the marketer could approve an audience that belongs to another text.
-test.each<[string, (screen: VueWrapper) => Promise<void>]>([
-  ['the brief is edited', (screen) => screen.get('textarea').setValue('Ankara’ya yaz')],
-  ['the example is used', (screen) => screen.get('button.secondary').trigger('click')],
-])('clears the result when %s', async (_, change) => {
+test('locks the brief of a campaign until the campaign is given up', async () => {
   const { screen } = await submitBrief(async () => created())
   await vi.waitFor(() => expect(screen.find('[data-test="audience"]').exists()).toBe(true))
+  expect(screen.get('#brief').attributes()).toHaveProperty('readonly')
+  expect(screen.find('button[type="submit"]').exists()).toBe(false)
+  expect(screen.findComponent(ContentEditor).props('campaignId')).toBe('1')
+
+  await screen.get('form button').trigger('click')
+
+  expect(screen.find('[data-test="audience"]').exists()).toBe(false)
+  expect(screen.findComponent(ContentEditor).exists()).toBe(false)
+  expect(screen.get('#brief').attributes()).not.toHaveProperty('readonly')
+})
+
+test.each<[string, (screen: VueWrapper) => Promise<void>]>([
+  ['the brief is edited', (screen) => screen.get('#brief').setValue('Ankara’ya yaz')],
+  ['the example is used', (screen) => screen.get('button.secondary').trigger('click')],
+])('clears an error when %s', async (_, change) => {
+  const { screen } = await submitBrief(async () =>
+    Response.json({ error: 'unsupported', unsupported: ['VIP'] }, { status: 422 }),
+  )
+  await vi.waitFor(() => expect(screen.find('[data-test="unsupported"]').exists()).toBe(true))
 
   await change(screen)
 
-  expect(screen.find('[data-test="audience"]').exists()).toBe(false)
+  expect(screen.find('[data-test="unsupported"]').exists()).toBe(false)
 })
