@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, reactive, ref } from 'vue'
+import { computed, onBeforeUnmount, reactive, ref, watch } from 'vue'
 import {
   saveContent,
   writeContent,
@@ -7,9 +7,20 @@ import {
   type Content,
   type Problem,
   type Review,
+  type SaveResult,
 } from './api'
 
-const props = defineProps<{ campaignId: string; channels: Channel[] }>()
+const props = defineProps<{
+  campaignId: string
+  channels: Channel[]
+  /** Set from the moment of approval, when the texts can no longer change. */
+  locked: boolean
+}>()
+const emit = defineEmits<{
+  /** The texts that can be approved, or null while they cannot. */
+  ready: [content: Content | null]
+  approvedElsewhere: []
+}>()
 
 const saveDelay = 400
 const variable = '{{first_name}}'
@@ -46,6 +57,17 @@ const saveState = ref<'saved' | 'saving' | 'failed'>('saved')
 const previewed = ref<keyof Review['previews']>('named')
 const preview = computed(() => review.value?.previews[previewed.value])
 
+watch(
+  () =>
+    review.value &&
+    !writing.value &&
+    saveState.value === 'saved' &&
+    review.value.problems.length === 0
+      ? review.value.content
+      : null,
+  (content) => emit('ready', content),
+)
+
 let editedByHand = false
 let saveTimer: ReturnType<typeof setTimeout> | undefined
 let sending = false
@@ -79,9 +101,13 @@ async function write() {
     return
   }
 
-  failure.value = result.reason
   Object.assign(texts, before)
   writing.value = false
+  if (result.reason === 'already_approved') {
+    emit('approvedElsewhere')
+    return
+  }
+  failure.value = result.reason
   // The connection may have failed after the backend saved the new texts. Saving
   // again makes sure that the backend has the texts on the screen.
   if (review.value) await save()
@@ -101,14 +127,15 @@ async function save() {
   sending = true
   saveState.value = 'saving'
   let sent: Content
-  let saved: Review | null
+  let result: SaveResult
   do {
     sent = { ...texts }
-    saved = await saveContent(props.campaignId, sent)
-    if (saved) review.value = saved
-  } while (saved && fields.value.some(({ name }) => sent[name] !== texts[name]))
-  saveState.value = saved ? 'saved' : 'failed'
+    result = await saveContent(props.campaignId, sent)
+    if (result.kind === 'saved') review.value = result.review
+  } while (result.kind === 'saved' && fields.value.some(({ name }) => sent[name] !== texts[name]))
+  saveState.value = result.kind
   sending = false
+  if (result.kind === 'failed' && result.reason === 'already_approved') emit('approvedElsewhere')
 }
 
 function problemsOf(field: keyof Content): string[] {
@@ -132,7 +159,7 @@ function problemsOf(field: keyof Content): string[] {
           v-model="texts[field.name]"
           :rows="field.rows"
           :maxlength="field.limit * 2"
-          :readonly="writing"
+          :readonly="writing || locked"
           :aria-invalid="!writing && problemsOf(field.name).length > 0"
           :aria-describedby="`${field.name}-check`"
           @input="edited"
@@ -147,7 +174,7 @@ function problemsOf(field: keyof Content): string[] {
       <p class="hint">Karakter sayısı, kayıtlı en uzun ad yazılmış gibi hesaplanır.</p>
     </template>
 
-    <div class="actions">
+    <div v-if="!locked" class="actions">
       <button
         type="button"
         :class="{ secondary: review }"

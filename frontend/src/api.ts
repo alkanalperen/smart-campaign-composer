@@ -76,7 +76,7 @@ export interface Review {
 
 export type WriteResult =
   | { kind: 'done'; review: Review }
-  | { kind: 'failed'; reason: 'llm_failed' | 'unavailable' }
+  | { kind: 'failed'; reason: 'llm_failed' | 'already_approved' | 'unavailable' }
 
 /** Lets the LLM write the texts. show gets everything written so far. */
 export async function writeContent(
@@ -88,14 +88,14 @@ export async function writeContent(
     const response = await fetch(`/api/campaigns/${campaignId}/content`, { method: 'POST', signal })
     if (!response.headers.get('Content-Type')?.startsWith('text/event-stream')) {
       const body = await response.json()
-      return { kind: 'failed', reason: body.error === 'llm_failed' ? 'llm_failed' : 'unavailable' }
+      return { kind: 'failed', reason: writeFailure(body.error) }
     }
     for await (const { event, data } of readEvents(response)) {
       if (event === 'text') show(data as Content)
       if (event === 'done') return { kind: 'done', review: data as Review }
       if (event === 'error') {
         const { error } = data as { error: string }
-        return { kind: 'failed', reason: error === 'llm_failed' ? 'llm_failed' : 'unavailable' }
+        return { kind: 'failed', reason: writeFailure(error) }
       }
     }
   } catch {
@@ -105,8 +105,16 @@ export async function writeContent(
   return { kind: 'failed', reason: 'unavailable' }
 }
 
-/** Saves the marketer's version. Resolves with null if that fails. */
-export async function saveContent(campaignId: string, content: Content): Promise<Review | null> {
+function writeFailure(error: string) {
+  return error === 'llm_failed' || error === 'already_approved' ? error : 'unavailable'
+}
+
+export type SaveResult =
+  | { kind: 'saved'; review: Review }
+  | { kind: 'failed'; reason: 'already_approved' | 'unavailable' }
+
+/** Saves the marketer's version. */
+export async function saveContent(campaignId: string, content: Content): Promise<SaveResult> {
   try {
     const response = await fetch(`/api/campaigns/${campaignId}/content`, {
       method: 'PUT',
@@ -114,10 +122,47 @@ export async function saveContent(campaignId: string, content: Content): Promise
       body: JSON.stringify(content),
     })
     const body = await response.json()
-    return response.ok ? body : null
+    if (response.ok) return { kind: 'saved', review: body }
+    if (body.error === 'already_approved') return { kind: 'failed', reason: 'already_approved' }
   } catch {
-    return null
+    // The network failed, or something other than the API answered.
   }
+  return { kind: 'failed', reason: 'unavailable' }
+}
+
+export type ApprovalResult =
+  | { kind: 'approved' }
+  | { kind: 'audience_changed'; counts: Record<Channel, number> }
+  | { kind: 'already_approved' }
+  /** Nothing was approved. */
+  | { kind: 'refused' }
+  /** The answer was lost. The campaign may be approved or not. */
+  | { kind: 'unknown' }
+
+/**
+ * Approves exactly the numbers and texts that the marketer saw. Repeating the
+ * call after a lost answer is safe.
+ */
+export async function approveCampaign(
+  campaignId: string,
+  counts: Record<Channel, number>,
+  content: Content,
+): Promise<ApprovalResult> {
+  try {
+    const response = await fetch(`/api/campaigns/${campaignId}/approval`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ counts, content }),
+    })
+    if (response.status === 204) return { kind: 'approved' }
+    const body = await response.json()
+    if (body.error === 'audience_changed') return { kind: 'audience_changed', counts: body.counts }
+    if (body.error === 'already_approved') return { kind: 'already_approved' }
+    if (response.status >= 400 && response.status < 500) return { kind: 'refused' }
+  } catch {
+    // The network failed, or something other than the API answered.
+  }
+  return { kind: 'unknown' }
 }
 
 // EventSource can only send GET requests, so the events are read by hand. Our API

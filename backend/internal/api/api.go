@@ -32,6 +32,7 @@ func New(pool *pgxpool.Pool, model llm.Model) http.Handler {
 	mux.HandleFunc("POST /api/campaigns", s.createCampaign)
 	mux.HandleFunc("POST /api/campaigns/{id}/content", s.writeContent)
 	mux.HandleFunc("PUT /api/campaigns/{id}/content", s.saveContent)
+	mux.HandleFunc("POST /api/campaigns/{id}/approval", s.approve)
 	return mux
 }
 
@@ -100,6 +101,26 @@ func (s server) saveContent(w http.ResponseWriter, r *http.Request) {
 	respond(w, http.StatusOK, review)
 }
 
+func (s server) approve(w http.ResponseWriter, r *http.Request) {
+	var approval campaign.Approval
+	if err := json.UnmarshalRead(http.MaxBytesReader(w, r.Body, maxBodyBytes), &approval); err != nil {
+		respondError(w, http.StatusBadRequest, "invalid_request")
+		return
+	}
+
+	err := campaign.Approve(r.Context(), s.pool, r.PathValue("id"), approval)
+	var changed *campaign.AudienceChangedError
+	switch {
+	case err == nil:
+		w.WriteHeader(http.StatusNoContent)
+	case errors.As(err, &changed):
+		respond(w, http.StatusConflict, map[string]any{"error": "audience_changed", "counts": changed.Counts})
+	default:
+		status, code := explain(err)
+		respondError(w, status, code)
+	}
+}
+
 // explain returns the status and the code for an error, and logs the errors that
 // are not the caller's fault.
 func explain(err error) (status int, code string) {
@@ -111,6 +132,12 @@ func explain(err error) (status int, code string) {
 		return http.StatusBadRequest, "invalid_brief"
 	case errors.Is(err, campaign.ErrNotFound):
 		return http.StatusNotFound, "not_found"
+	case errors.Is(err, campaign.ErrApproved):
+		return http.StatusConflict, "already_approved"
+	case errors.Is(err, campaign.ErrInvalidContent):
+		return http.StatusUnprocessableEntity, "invalid_content"
+	case errors.Is(err, campaign.ErrEmptyAudience):
+		return http.StatusConflict, "empty_audience"
 	case errors.Is(err, campaign.ErrModel):
 		slog.Error("language model", "error", err)
 		return http.StatusBadGateway, "llm_failed"

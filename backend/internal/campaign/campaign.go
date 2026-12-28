@@ -10,6 +10,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 
@@ -103,49 +104,79 @@ const sampleName = "Ayşe"
 // WriteContent lets the model write the texts of a campaign and saves them. While
 // they are being written, show gets everything written so far.
 func WriteContent(ctx context.Context, pool *pgxpool.Pool, model llm.Model, id string, show func(content.Content)) (Review, error) {
-	d, err := loadDraft(ctx, pool, id)
+	d, err := loadDraft(ctx, pool, id, noLock)
 	if err != nil {
 		return Review{}, err
+	}
+	if d.approved {
+		return Review{}, ErrApproved
 	}
 	check := func(c content.Content) []content.Problem { return d.review(c).Problems }
 	written, err := llm.WriteContent(ctx, model, d.brief, d.channels, check, show)
 	if err != nil {
 		return Review{}, fmt.Errorf("%w: %w", ErrModel, err)
 	}
-	return d.save(ctx, pool, written)
+	review := d.review(written)
+	return review, d.save(ctx, pool, review.Content)
 }
 
 // SaveContent replaces the texts of a campaign with the marketer's version. Texts
 // with problems are saved too; the problems are in the review.
 func SaveContent(ctx context.Context, pool *pgxpool.Pool, id string, edited content.Content) (Review, error) {
-	d, err := loadDraft(ctx, pool, id)
+	d, err := loadDraft(ctx, pool, id, noLock)
 	if err != nil {
 		return Review{}, err
 	}
-	return d.save(ctx, pool, edited)
+	review := d.review(edited)
+	return review, d.save(ctx, pool, review.Content)
 }
 
-// draft is what is needed to write and check the texts of a campaign.
+// draft is a campaign with what is needed to write, check and approve its texts.
 type draft struct {
 	id          pgtype.UUID
 	brief       string
+	rule        segment.Rule
 	channels    []contact.Channel
+	content     content.Content
+	approved    bool
 	longestName int
 }
 
-func loadDraft(ctx context.Context, pool *pgxpool.Pool, id string) (draft, error) {
+// database is a connection pool or a transaction.
+type database interface {
+	Exec(ctx context.Context, sql string, arguments ...any) (pgconn.CommandTag, error)
+	QueryRow(ctx context.Context, sql string, arguments ...any) pgx.Row
+}
+
+type lock string
+
+const (
+	noLock  lock = ""
+	lockRow lock = " for update"
+)
+
+func loadDraft(ctx context.Context, db database, id string, lock lock) (draft, error) {
 	var d draft
 	if err := d.id.Scan(id); err != nil {
 		return draft{}, ErrNotFound
 	}
-	err := pool.QueryRow(ctx, `
-		select brief, channels, (select coalesce(max(char_length(first_name)), 0) from users)
-		from campaigns where id = $1`, d.id).Scan(&d.brief, &d.channels, &d.longestName)
+	var rule, saved []byte
+	err := db.QueryRow(ctx, `
+		select brief, rule, channels, coalesce(content, '{}'), approved_at is not null,
+		       (select coalesce(max(char_length(first_name)), 0) from users)
+		from campaigns where id = $1`+string(lock), d.id).
+		Scan(&d.brief, &rule, &d.channels, &saved, &d.approved, &d.longestName)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return draft{}, ErrNotFound
 	}
 	if err != nil {
 		return draft{}, fmt.Errorf("load campaign: %w", err)
+	}
+	if d.rule, err = segment.Parse(rule); err != nil {
+		return draft{}, fmt.Errorf("load campaign: %w", err)
+	}
+	if err := json.Unmarshal(saved, &d.content); err != nil {
+		return draft{}, fmt.Errorf("load campaign content: %w", err)
 	}
 	return d, nil
 }
@@ -156,14 +187,19 @@ func (d draft) review(c content.Content) Review {
 	return Review{c, problems, lengths, Previews{c.Personalize(sampleName), c.Personalize("")}}
 }
 
-func (d draft) save(ctx context.Context, pool *pgxpool.Pool, c content.Content) (Review, error) {
-	review := d.review(c)
-	encoded, err := json.Marshal(review.Content)
+// save replaces the texts, unless the campaign has been approved in the meantime.
+func (d draft) save(ctx context.Context, db database, c content.Content) error {
+	encoded, err := json.Marshal(c)
 	if err != nil {
-		return Review{}, fmt.Errorf("encode content: %w", err)
+		return fmt.Errorf("encode content: %w", err)
 	}
-	if _, err := pool.Exec(ctx, "update campaigns set content = $2 where id = $1", d.id, encoded); err != nil {
-		return Review{}, fmt.Errorf("save content: %w", err)
+	saved, err := db.Exec(ctx,
+		"update campaigns set content = $2 where id = $1 and approved_at is null", d.id, encoded)
+	if err != nil {
+		return fmt.Errorf("save content: %w", err)
 	}
-	return review, nil
+	if saved.RowsAffected() == 0 {
+		return ErrApproved
+	}
+	return nil
 }

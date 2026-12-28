@@ -51,7 +51,7 @@ async function startWriting(channels: ('sms' | 'email')[] = ['sms', 'email']) {
   const stream = openStream()
   const fetch = vi.fn(async (_url: string, _options: RequestInit): Promise<Response> => stream.response)
   vi.stubGlobal('fetch', fetch)
-  const editor = mount(ContentEditor, { props: { campaignId: '7', channels } })
+  const editor = mount(ContentEditor, { props: { campaignId: '7', channels, locked: false } })
   await editor.get('button').trigger('click')
   await settle()
   const sms = () => editor.get<HTMLTextAreaElement>('#sms')
@@ -250,4 +250,74 @@ test('stops the LLM when the campaign is given up', async () => {
   editor.unmount()
 
   expect(signal?.aborted).toBe(true)
+})
+
+test('offers the texts for approval only while they are saved and free of problems', async () => {
+  const { editor, stream, fetch, sms } = await startWriting()
+  const offered = () => editor.emitted('ready')?.at(-1)?.[0]
+  await stream.send(event('text', texts('Sel')))
+  expect(offered()).toBeUndefined()
+  await stream.send(event('done', reviewOf(texts('Selam'))))
+  expect(offered()).toEqual(texts('Selam'))
+
+  fetch.mockImplementation(async () =>
+    Response.json(reviewOf(texts('{{ad}}'), [{ field: 'sms', code: 'unknown_variable' }])),
+  )
+  await sms().setValue('{{ad}}')
+  expect(offered()).toBeNull()
+  await vi.advanceTimersByTimeAsync(400)
+  await settle()
+  expect(offered()).toBeNull()
+
+  fetch.mockImplementation(async () => Response.json(reviewOf(texts('Düzeldi'))))
+  await sms().setValue('Düzeldi')
+  await vi.advanceTimersByTimeAsync(400)
+  await settle()
+  expect(offered()).toEqual(texts('Düzeldi'))
+
+  // After a failed save the backend's version is not the one on the screen.
+  fetch.mockImplementation(async () => Response.json({ error: 'internal' }, { status: 500 }))
+  await sms().setValue('Kaydedilemeyen')
+  await vi.advanceTimersByTimeAsync(400)
+  await settle()
+  expect(offered()).toBeNull()
+})
+
+test('does not offer the old texts for approval while they are rewritten', async () => {
+  const { editor, fetch } = await openWritten()
+  expect(editor.emitted('ready')?.at(-1)?.[0]).toEqual(texts('Selam'))
+  const stream = openStream()
+  fetch.mockImplementation(async () => stream.response)
+
+  await editor.get('.actions button').trigger('click')
+  await stream.send(event('text', texts('Yar')))
+
+  expect(editor.emitted('ready')?.at(-1)?.[0]).toBeNull()
+})
+
+test.each<[string, (opened: Awaited<ReturnType<typeof openWritten>>) => Promise<void>]>([
+  [
+    'saving',
+    async ({ sms }) => {
+      await sms().setValue('yeni')
+      await vi.advanceTimersByTimeAsync(400)
+    },
+  ],
+  ['rewriting', ({ editor }) => editor.get('.actions button').trigger('click')],
+])('reports when %s fails because the campaign was approved elsewhere', async (_, act) => {
+  const opened = await openWritten()
+  opened.fetch.mockImplementation(async () =>
+    Response.json({ error: 'already_approved' }, { status: 409 }),
+  )
+  await act(opened)
+  await settle()
+  expect(opened.editor.emitted('approvedElsewhere')).toHaveLength(1)
+  expect(opened.editor.find('[role="alert"]').exists()).toBe(false)
+})
+
+test('cannot be changed once locked', async () => {
+  const { editor, sms } = await openWritten()
+  await editor.setProps({ locked: true })
+  expect(sms().attributes()).toHaveProperty('readonly')
+  expect(editor.findAll('button')).toHaveLength(0)
 })

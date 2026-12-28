@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
-import { createCampaign, type Channel, type CreateResult } from './api'
+import { createCampaign, type Campaign, type Channel, type Content, type CreateResult } from './api'
+import ApprovalPanel, { type ApprovalState } from './ApprovalPanel.vue'
 import ContentEditor from './ContentEditor.vue'
 import { describeRule } from './ruleText'
 
@@ -18,6 +19,8 @@ const failures = {
 const brief = ref('')
 const loading = ref(false)
 const result = ref<CreateResult | null>(null)
+const readyContent = ref<Content | null>(null)
+const approval = ref<ApprovalState>('open')
 
 const reachesNobody = computed(() => {
   if (result.value?.kind !== 'created') return false
@@ -30,6 +33,21 @@ async function submit() {
   result.value = null
   result.value = await createCampaign(brief.value)
   loading.value = false
+}
+
+const approved = computed(
+  () => approval.value === 'approved' || approval.value === 'approved_elsewhere',
+)
+
+function startOver() {
+  if (approved.value) brief.value = ''
+  result.value = null
+  readyContent.value = null
+  approval.value = 'open'
+}
+
+function updateCounts(counts: Campaign['counts']) {
+  if (result.value?.kind === 'created') result.value.campaign.counts = counts
 }
 
 function useExample() {
@@ -56,7 +74,14 @@ function useExample() {
       @input="result = null"
     ></textarea>
     <div v-if="result?.kind === 'created'" class="actions">
-      <button type="button" class="secondary" @click="result = null">Brief’i değiştir</button>
+      <button
+        type="button"
+        class="secondary"
+        :disabled="approval === 'sending' || approval === 'unknown'"
+        @click="startOver"
+      >
+        {{ approved ? 'Yeni kampanya' : 'Brief’i değiştir' }}
+      </button>
     </div>
     <div v-else class="actions">
       <button type="submit" :disabled="loading || !brief.trim()">
@@ -107,10 +132,20 @@ function useExample() {
     </section>
   </div>
 
-  <ContentEditor
-    v-if="result?.kind === 'created' && !reachesNobody"
-    :key="result.campaign.id"
-    :campaign-id="result.campaign.id"
-    :channels="result.campaign.channels"
-  />
+  <template v-if="result?.kind === 'created' && !reachesNobody">
+    <ContentEditor
+      :key="result.campaign.id"
+      :campaign-id="result.campaign.id"
+      :channels="result.campaign.channels"
+      :locked="approval !== 'open'"
+      @ready="readyContent = $event"
+      @approved-elsewhere="approval = 'approved_elsewhere'"
+    />
+    <ApprovalPanel
+      v-model:state="approval"
+      :campaign="result.campaign"
+      :content="readyContent"
+      @audience-changed="updateCounts"
+    />
+  </template>
 </template>

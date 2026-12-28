@@ -16,7 +16,7 @@ Key technical decisions, why they were made, the alternatives considered, and wh
 
 ## 2. Audience and text freeze at approval
 
-**Decision:** Approval sets the campaign to `approved` and writes one send row per address and channel, including the personalized text, in a single transaction. A retry sends the same text. If the number of addresses changed after the preview, the approval is rejected; the screen shows the new number and asks for approval again. Right before sending, the worker rechecks only consent.
+**Decision:** Approval sets the campaign to `approved` and writes one send row per address and channel, including the personalized text, in a single transaction. A retry sends the same text. If the number of addresses changed after the preview, the approval is rejected; the screen shows the new number and asks for approval again. The approval request carries the number and the texts on the marketer's screen, and exactly these texts are frozen, so a change made in another window cannot be approved unseen. Right before sending, the worker rechecks only consent.
 
 **Why:** The marketer approves the number they saw; nobody is added to the list after approval. A stable key requires stable text. A second approval request finds the campaign already `approved` and writes no new rows.
 

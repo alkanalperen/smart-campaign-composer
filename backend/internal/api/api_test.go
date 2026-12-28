@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"errors"
 	"fmt"
@@ -239,6 +240,51 @@ func TestExplainCancelledRequest(t *testing.T) {
 	if _, code := explain(err); code != "cancelled" {
 		t.Errorf("code = %q, want cancelled", code)
 	}
+}
+
+func TestApprove(t *testing.T) {
+	pool := dbtest.New(t)
+	_, err := pool.Exec(t.Context(), `insert into users values (1, 'Ayşe', 'Van');
+		insert into contacts values (1, 'sms', '+905000000001', true)`)
+	if err != nil {
+		t.Fatalf("insert user: %v", err)
+	}
+	path := "/api/campaigns/" + insertCampaign(t, pool) + "/approval"
+
+	steps := []struct {
+		name, path, body string
+		wantCode         int
+		wantBody         string
+	}{
+		{"not JSON", path, `yes`, http.StatusBadRequest, `{"error":"invalid_request"}`},
+		{"unknown campaign", "/api/campaigns/" + unknownID + "/approval", `{}`, http.StatusNotFound, `{"error":"not_found"}`},
+		{"text with a problem", path, `{"counts":{"sms":1},"content":{"sms":"{{ad}}"}}`,
+			http.StatusUnprocessableEntity, `{"error":"invalid_content"}`},
+		{"another number", path, `{"counts":{"sms":2},"content":{"sms":"Selam"}}`,
+			http.StatusConflict, `{"counts":{"sms":1,"email":0},"error":"audience_changed"}`},
+		{"approved", path, `{"counts":{"sms":1},"content":{"sms":"Selam"}}`, http.StatusNoContent, ``},
+		{"approved again", path, `{"counts":{"sms":1},"content":{"sms":"Selam"}}`, http.StatusNoContent, ``},
+		{"another text afterwards", path, `{"counts":{"sms":1},"content":{"sms":"Merhaba"}}`,
+			http.StatusConflict, `{"error":"already_approved"}`},
+	}
+	for _, step := range steps {
+		response := call(t, pool, nil, http.MethodPost, step.path, step.body)
+		if response.Code != step.wantCode {
+			t.Errorf("%s: code = %d, want %d", step.name, response.Code, step.wantCode)
+		}
+		if got := response.Body.String(); !sameJSON(got, step.wantBody) {
+			t.Errorf("%s: body = %s, want %s", step.name, got, step.wantBody)
+		}
+	}
+}
+
+// sameJSON ignores the order of keys.
+func sameJSON(a, b string) bool {
+	x, y := jsontext.Value(a), jsontext.Value(b)
+	if a == "" || b == "" {
+		return a == b
+	}
+	return x.Canonicalize() == nil && y.Canonicalize() == nil && string(x) == string(y)
 }
 
 func TestSaveContentRefuses(t *testing.T) {
