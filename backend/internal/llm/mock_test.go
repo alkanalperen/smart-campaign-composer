@@ -28,6 +28,10 @@ func TestMockReadsBrief(t *testing.T) {
 		{"İzmir'dekilere en az yüzde 20 indirim duyur", `[{"field":"city","operator":"in","value":["İzmir"]}]` + both},
 		{"İzmir'dekilere en az %20 indirim duyur", `[{"field":"city","operator":"in","value":["İzmir"]}]` + both},
 		{"Tüm kullanıcılara bayram mesajı gönder", `all` + both},
+		{"Türkiye'deki tüm kullanıcılara yılbaşı kampanyasını duyur", `all` + both},
+		{"Tüm kullanıcılara yılbaşı indirimini duyur, SMS'te emoji kullanma", `all` + both},
+		{"Tüm kullanıcılara yeni 2027'de görüşürüz mesajı yaz", `all` + both},
+		{"Son 30 günde sepetine ürün ekleyip alışveriş yapmayanlara sepetindekileri hatırlat", `[{"field":"cart_add","operator":"in_last_days","value":30},{"field":"purchase","operator":"not_in_last_days","value":30}]` + both},
 		{"Lütfen tüm kullanıcılara yaz", `all` + both},
 		{"Yılbaşı için bütün müşterilere yeni gelen ürünleri duyur", `all` + both},
 		{"Reklam gibi değil, samimi olsun. Herkese yaz", `all` + both},
@@ -99,6 +103,11 @@ func TestMockReportsWhatDoesNotFit(t *testing.T) {
 		"Herkese değil, yeni üyelere yaz":                                           "“Herkese değil” koşulu",
 		"Instagram'dan takipçilerimize yaz":                                         "“Instagram'dan” koşulu",
 		"İstanbul'dakilere değil, Ankara'dakilere yaz":                              "“İstanbul'dakilere değil” koşulu",
+		"Son 30 günde alışveriş yapmayan Kadıköy'deki kullanıcılara yaz":            "“Kadıköy'deki” koşulu",
+		"Son 30 günde alışveriş yapan ve Urfa'da yaşayan müşterilere yaz":           "“Urfa'da yaşayan” koşulu",
+		"Son 30 günde alışveriş yapan Ege bölgesindeki müşterilere yaz":             "“Ege bölgesindeki” koşulu",
+		"Son 30 günde alışveriş yapan Kadıköydekilere yaz":                          "“Kadıköydekilere” koşulu",
+		"İzmir'deki ve Berlin'deki kullanıcılara yaz":                               "“Berlin'deki” koşulu",
 		"Samimi bir kampanya yap":                                                   "Brief’te tanınan bir kitle koşulu yok",
 	}
 	for brief, want := range tests {

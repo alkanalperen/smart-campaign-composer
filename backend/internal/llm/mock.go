@@ -58,16 +58,23 @@ var (
 		regexp.MustCompile(buyPhrase + `\w*` + peopleWho),
 	}
 	// narrowingPatterns match words that say which people are meant, as in "kayıt
-	// olan kullanıcılar", "kayıt olanlara" and "herkese değil". A # stands for a
-	// letter that was understood.
+	// olan kullanıcılar", "kayıt olanlara", "herkese değil", "Ege bölgesindeki
+	// kullanıcılar", "Kadıköydekiler" and "Kadıköy'de". A # stands for a letter that
+	// was understood.
 	narrowingPatterns = []*regexp.Regexp{
 		regexp.MustCompile(`\b((?:[\w']+ )?[\w']*\w(?:[ae]n|m[iu]s)(?: olan)?) (?:(?:tum|butun) )?(?:#+ )?` + people),
 		regexp.MustCompile(`\b((?:[\w']+ )?\w+[ae]nl[ae]r(?:[aeiu]| icin))\b`),
 		regexp.MustCompile(`((?:#+|\b\w+l[ae]r[ae]|\bherkese) degil)\b`),
+		regexp.MustCompile(`\b((?:\w+ )?\w+[dt][ae]ki) (?:(?:tum|butun) )?` + people),
+		regexp.MustCompile(`\b(\w+[dt][ae]kil[ae]r\w*)`),
+		regexp.MustCompile(`\b(\w+'[dt][ae](?:ki\w*)?)\b`),
 	}
 	// harmlessPattern matches phrases that only look like the ones above, such as
-	// "lütfen tüm kullanıcılara" and "indiriminden tüm müşterileri".
-	harmlessPattern = regexp.MustCompile(`\b(?:lutfen|hemen|yeniden|insan\w*|plan\w*|zaman\w*|armagan\w*|\w+(?:[nmz]d[ae]n|adan))$`)
+	// "lütfen tüm kullanıcılara", "indiriminden tüm müşterileri", "sepetindekiler",
+	// "SMS'te" and "18.00'de". All users live in Türkiye, so that narrows nothing
+	// either.
+	harmlessPattern = regexp.MustCompile(`^(?:\d|turkiye|sepet|sms|posta|mail)|` +
+		`\b(?:lutfen|hemen|yeniden|insan\w*|plan\w*|zaman\w*|armagan\w*|\w+(?:[nmz]d[ae]n|adan))$`)
 
 	unsupportedPatterns = []struct {
 		pattern *regexp.Regexp
@@ -178,6 +185,8 @@ func unexplained(brief, text string) []string {
 			start := utf8.RuneCountInString(text[:match[2]])
 			words := []rune(brief)[start : start+utf8.RuneCountInString(phrase)]
 			phrases = append(phrases, "“"+string(words)+"” koşulu")
+			// The next patterns must not report the same words again.
+			text = text[:match[2]] + strings.Repeat("#", len(phrase)) + text[match[3]:]
 		}
 	}
 	return phrases
