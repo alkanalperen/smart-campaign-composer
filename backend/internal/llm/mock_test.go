@@ -28,6 +28,15 @@ func TestMockReadsBrief(t *testing.T) {
 		{"İzmir'dekilere en az yüzde 20 indirim duyur", `[{"field":"city","operator":"in","value":["İzmir"]}]` + both},
 		{"İzmir'dekilere en az %20 indirim duyur", `[{"field":"city","operator":"in","value":["İzmir"]}]` + both},
 		{"Tüm kullanıcılara bayram mesajı gönder", `all` + both},
+		{"Lütfen tüm kullanıcılara yaz", `all` + both},
+		{"Yılbaşı için bütün müşterilere yeni gelen ürünleri duyur", `all` + both},
+		{"Reklam gibi değil, samimi olsun. Herkese yaz", `all` + both},
+		{"Öğretmenler Günü için tüm kullanıcılara kutlama gönder", `all` + both},
+		{"Yılbaşı indiriminden tüm müşterileri haberdar et", `all` + both},
+		{"Son 30 günde sepetine ürün eklemiş olan, İzmir'de yaşayan kullanıcılara yaz", `[{"field":"city","operator":"in","value":["İzmir"]},{"field":"cart_add","operator":"in_last_days","value":30}]` + both},
+		{"Son 30 günde alışveriş yapmış olanlara yaz", `[{"field":"purchase","operator":"in_last_days","value":30}]` + both},
+		{"İstanbul'da yaşayanlara indirim gönder", `[{"field":"city","operator":"in","value":["İstanbul"]}]` + both},
+		{"İstanbul dışında yaşayan kullanıcılara yaz", `[{"field":"city","operator":"not_in","value":["İstanbul"]}]` + both},
 	}
 	for _, tt := range tests {
 		t.Run(tt.brief, func(t *testing.T) {
@@ -82,6 +91,14 @@ func TestMockReportsWhatDoesNotFit(t *testing.T) {
 		"Son 30 günde en az üç sipariş verenlere yaz":                               "Adet koşulu",
 		"Son 30 günde üç kereden fazla alışveriş yapanlara yaz":                     "Adet koşulu",
 		"Son 30 günde birden fazla sipariş verenlere yaz":                           "Adet koşulu",
+		"Geçen ay kayıt olan tüm kullanıcılara yaz":                                 "“kayıt olan” koşulu",
+		"Geçen ay kayıt olan İstanbul'daki kullanıcılara yaz":                       "“kayıt olan” koşulu",
+		"İndirimi açan bütün müşterilere yaz":                                       "“İndirimi açan” koşulu",
+		"Uygulamayı indirmiş herkese yaz":                                           "“Uygulamayı indirmiş” koşulu",
+		"Tüm kullanıcılardan geçen ay kayıt olanlara yaz":                           "“kayıt olanlara” koşulu",
+		"Herkese değil, yeni üyelere yaz":                                           "“Herkese değil” koşulu",
+		"Instagram'dan takipçilerimize yaz":                                         "“Instagram'dan” koşulu",
+		"İstanbul'dakilere değil, Ankara'dakilere yaz":                              "“İstanbul'dakilere değil” koşulu",
 		"Samimi bir kampanya yap":                                                   "Brief’te tanınan bir kitle koşulu yok",
 	}
 	for brief, want := range tests {

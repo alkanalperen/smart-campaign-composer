@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 	"unicode"
+	"unicode/utf8"
 
 	"smartcampaign/internal/contact"
 	"smartcampaign/internal/content"
@@ -24,13 +25,22 @@ type Mock struct {
 	Delay time.Duration
 }
 
-const smallNumbers = "bir|iki|uc|dort|bes|alti|yedi|sekiz|dokuz|on"
-
 // The patterns below run on folded text: lowercase, without Turkish letters.
+const (
+	smallNumbers = `bir|iki|uc|dort|bes|alti|yedi|sekiz|dokuz|on`
+	cartPhrase   = `\bsepet\w*(?: \w+){0,4} ekle(me)?(?:y|d|mis)`
+	buyPhrase    = `\b(?:alisveris yap|satin al|siparis ver)(m[ae])?(?:y|d|t|mis|an|en|ip)`
+	people       = `(?:kullanici|musteri|kisi|uye|abone|takipci|herkes)`
+
+	// peopleWho connects a condition to the people it describes, as in "İzmir'de
+	// yaşayan" and "alışveriş yapmış olanlar".
+	peopleWho = `(?: (?:yasayan|oturan|bulunan|olan|ikamet eden)(?:l[ae]r\w*)?\b)?`
+)
+
 var (
 	periodPattern   = regexp.MustCompile(`\b(\w+) (gun|hafta|ay)(?:de|da|dir|dur|luk|lik)?\b`)
-	cartPattern     = regexp.MustCompile(`\bsepet\w*(?: \w+){0,4} ekle(me)?(?:y|d|mis)`)
-	purchasePattern = regexp.MustCompile(`\b(?:alisveris yap|satin al|siparis ver)(m[ae])?(?:y|d|t|mis|an|en|ip)`)
+	cartPattern     = regexp.MustCompile(cartPhrase)
+	purchasePattern = regexp.MustCompile(buyPhrase)
 	excludePattern  = regexp.MustCompile(`\b(?:disinda|haric)`)
 	purchaseTopic   = regexp.MustCompile(`\b(?:alisveris|satin al|siparis)`)
 	cartTopic       = regexp.MustCompile(`\bsepet`)
@@ -38,7 +48,26 @@ var (
 	smsOnlyPattern  = regexp.MustCompile(`\b(?:sadece|yalnizca) sms\b`)
 	mailOnlyPattern = regexp.MustCompile(`\b(?:sadece|yalnizca) (?:e-?posta|e-?mail|mail)`)
 	cityPatterns    = compileCityPatterns()
-	excludedCities  = compileExcludedCities()
+	excludedCities  = regexp.MustCompile(excludedCitiesPhrase())
+
+	// understoodPatterns match everything that becomes a condition.
+	understoodPatterns = []*regexp.Regexp{
+		regexp.MustCompile(excludedCitiesPhrase() + `\w*` + peopleWho),
+		regexp.MustCompile(cityPhrase() + peopleWho),
+		regexp.MustCompile(cartPhrase + `\w*` + peopleWho),
+		regexp.MustCompile(buyPhrase + `\w*` + peopleWho),
+	}
+	// narrowingPatterns match words that say which people are meant, as in "kayıt
+	// olan kullanıcılar", "kayıt olanlara" and "herkese değil". A # stands for a
+	// letter that was understood.
+	narrowingPatterns = []*regexp.Regexp{
+		regexp.MustCompile(`\b((?:[\w']+ )?[\w']*\w(?:[ae]n|m[iu]s)(?: olan)?) (?:(?:tum|butun) )?(?:#+ )?` + people),
+		regexp.MustCompile(`\b((?:[\w']+ )?\w+[ae]nl[ae]r(?:[aeiu]| icin))\b`),
+		regexp.MustCompile(`((?:#+|\b\w+l[ae]r[ae]|\bherkese) degil)\b`),
+	}
+	// harmlessPattern matches phrases that only look like the ones above, such as
+	// "lütfen tüm kullanıcılara" and "indiriminden tüm müşterileri".
+	harmlessPattern = regexp.MustCompile(`\b(?:lutfen|hemen|yeniden|insan\w*|plan\w*|zaman\w*|armagan\w*|\w+(?:[nmz]d[ae]n|adan))$`)
 
 	unsupportedPatterns = []struct {
 		pattern *regexp.Regexp
@@ -104,7 +133,10 @@ func (Mock) ReadBrief(_ context.Context, brief string) ([]byte, error) {
 		conditions = append(conditions, condition(event.field, operator, days))
 	}
 
-	everyone := len(conditions) == 0 && everyonePattern.MatchString(text)
+	if len(unsupported) == 0 {
+		unsupported = append(unsupported, unexplained(brief, text)...)
+	}
+	everyone := len(conditions) == 0 && len(unsupported) == 0 && everyonePattern.MatchString(text)
 	if len(conditions) == 0 && !everyone && len(unsupported) == 0 {
 		unsupported = append(unsupported, "Brief’te tanınan bir kitle koşulu yok")
 	}
@@ -122,6 +154,33 @@ func (Mock) ReadBrief(_ context.Context, brief string) ([]byte, error) {
 		"channels":    channels,
 		"unsupported": unsupported,
 	})
+}
+
+// unexplained returns what the brief says about the audience beyond the conditions
+// that were understood, in the marketer's own words. Dropping it silently would
+// make the audience larger.
+func unexplained(brief, text string) []string {
+	for _, pattern := range understoodPatterns {
+		text = pattern.ReplaceAllStringFunc(text, func(match string) string {
+			return strings.Repeat("#", utf8.RuneCountInString(match))
+		})
+	}
+
+	var phrases []string
+	for _, pattern := range narrowingPatterns {
+		for _, match := range pattern.FindAllStringSubmatchIndex(text, -1) {
+			phrase := text[match[2]:match[3]]
+			if harmlessPattern.MatchString(phrase) {
+				continue
+			}
+			// Folding replaces letter by letter, so counted in letters the phrase
+			// is at the same place in the brief.
+			start := utf8.RuneCountInString(text[:match[2]])
+			words := []rune(brief)[start : start+utf8.RuneCountInString(phrase)]
+			phrases = append(phrases, "“"+string(words)+"” koşulu")
+		}
+	}
+	return phrases
 }
 
 var discountPattern = regexp.MustCompile(`%\s?(\d{1,2})\b|\b(?:yuzde) (\d{1,2})\b`)
@@ -218,11 +277,15 @@ func compileCityPatterns() []*regexp.Regexp {
 	return patterns
 }
 
-// compileExcludedCities matches a list of cities that ends with "dışında" or
+// cityPhrase matches any city with its ending.
+func cityPhrase() string {
+	return `\b(?:` + fold(strings.Join(segment.Cities, "|")) + `)` + cityEnding
+}
+
+// excludedCitiesPhrase matches a list of cities that ends with "dışında" or
 // "hariç", such as "İstanbul ve Ankara dışındaki".
-func compileExcludedCities() *regexp.Regexp {
-	city := `\b(?:` + fold(strings.Join(segment.Cities, "|")) + `)` + cityEnding
-	return regexp.MustCompile(city + `(?:(?:,| ve| veya| ile) ` + city + `)* (?:disinda|haric)`)
+func excludedCitiesPhrase() string {
+	return cityPhrase() + `(?:(?:,| ve| veya| ile) ` + cityPhrase() + `)* (?:disinda|haric)`
 }
 
 var withoutTurkishLetters = strings.NewReplacer(
