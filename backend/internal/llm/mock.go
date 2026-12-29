@@ -42,7 +42,7 @@ const (
 )
 
 var (
-	periodPattern   = regexp.MustCompile(`\b(\w+) (gun|hafta|ay)(?:de|da|dir|dur|luk|lik)?\b`)
+	periodPattern   = regexp.MustCompile(`\b(\w+) (gun|hafta|ay|yil)(d[ae]n?|d[iu]r|l[iu]k|[iu]n?|yi|nin)?\b`)
 	cartPattern     = regexp.MustCompile(cartPhrase)
 	purchasePattern = regexp.MustCompile(buyPhrase)
 	excludePattern  = regexp.MustCompile(`\b(?:disinda|haric)`)
@@ -247,23 +247,35 @@ func condition(field, operator string, value any) segment.Condition {
 	return segment.Condition{Field: field, Operator: operator, Value: raw}
 }
 
-// lastPeriod returns the last period in text, in days. If its number cannot be
-// read, as in "geçen ay", there is no result: the period before it belongs to
-// another condition.
+var (
+	momentPattern = regexp.MustCompile(`^ once`)
+	spanPattern   = regexp.MustCompile(`^ (?:sure|donem|zaman)`)
+)
+
+// lastPeriod returns the last period in text, in days. If that is not a period up
+// to now, there is no result, because the period before it belongs to another
+// condition. Examples are "geçen ay", "6 ay önce" and "6 aylık üyelik".
 func lastPeriod(text string) (days int, ok bool) {
-	matches := periodPattern.FindAllStringSubmatch(text, -1)
+	matches := periodPattern.FindAllStringSubmatchIndex(text, -1)
 	if len(matches) == 0 {
 		return 0, false
 	}
 	last := matches[len(matches)-1]
-	if last[1] == "bir" {
-		last[1] = "1"
+	number, unit, rest := text[last[2]:last[3]], text[last[4]:last[5]], text[last[1]:]
+	if momentPattern.MatchString(rest) {
+		return 0, false
 	}
-	n, err := strconv.Atoi(last[1])
+	if strings.HasSuffix(text[:last[1]], "k") && !spanPattern.MatchString(rest) {
+		return 0, false
+	}
+	if number == "bir" {
+		number = "1"
+	}
+	n, err := strconv.Atoi(number)
 	if err != nil || n < 1 || n > 365 {
 		return 0, false
 	}
-	days = n * map[string]int{"gun": 1, "hafta": 7, "ay": 30}[last[2]]
+	days = n * map[string]int{"gun": 1, "hafta": 7, "ay": 30, "yil": 365}[unit]
 	return days, days <= 365
 }
 

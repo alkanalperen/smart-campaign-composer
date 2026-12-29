@@ -28,6 +28,10 @@ func TestMockReadsBrief(t *testing.T) {
 		{"İzmir'dekilere en az yüzde 20 indirim duyur", `[{"field":"city","operator":"in","value":["İzmir"]}]` + both},
 		{"İzmir'dekilere en az %20 indirim duyur", `[{"field":"city","operator":"in","value":["İzmir"]}]` + both},
 		{"Tüm kullanıcılara bayram mesajı gönder", `all` + both},
+		{"Son 7 günde sepetine ürün ekleyen ama 60 günden beri alışveriş yapmayanlara yaz", `[{"field":"cart_add","operator":"in_last_days","value":7},{"field":"purchase","operator":"not_in_last_days","value":60}]` + both},
+		{"Son 7 günde sepetine ürün ekleyen ama 2 haftadan beri alışveriş yapmayanlara yaz", `[{"field":"cart_add","operator":"in_last_days","value":7},{"field":"purchase","operator":"not_in_last_days","value":14}]` + both},
+		{"Son 7 günde sepetine ürün ekleyen ama 1 yıldır alışveriş yapmayanlara yaz", `[{"field":"cart_add","operator":"in_last_days","value":7},{"field":"purchase","operator":"not_in_last_days","value":365}]` + both},
+		{"Son 30 günlük dönemde alışveriş yapanlara yaz", `[{"field":"purchase","operator":"in_last_days","value":30}]` + both},
 		{"Son 90 günde alışveriş yapan ama son 30 günde alışveriş yapmayanlara yaz", `[{"field":"purchase","operator":"in_last_days","value":90},{"field":"purchase","operator":"not_in_last_days","value":30}]` + both},
 		{"Son 60 günde sepetine ürün ekleyen ama son 10 günde sepetine ürün eklemeyenlere yaz", `[{"field":"cart_add","operator":"in_last_days","value":60},{"field":"cart_add","operator":"not_in_last_days","value":10}]` + both},
 		{"Son 60 günde alışveriş yapanlara teşekkür et, tekrar alışveriş yapmaya davet et", `[{"field":"purchase","operator":"in_last_days","value":60}]` + both},
@@ -112,6 +116,9 @@ func TestMockReportsWhatDoesNotFit(t *testing.T) {
 		"Son 30 günde alışveriş yapan Ege bölgesindeki müşterilere yaz":             "“Ege bölgesindeki” koşulu",
 		"Son 30 günde alışveriş yapan Kadıköydekilere yaz":                          "“Kadıköydekilere” koşulu",
 		"İzmir'deki ve Berlin'deki kullanıcılara yaz":                               "“Berlin'deki” koşulu",
+		"6 ay önce alışveriş yapanlara yaz":                                         "Alışveriş koşulu için 1-365 gün arasında bir süre",
+		"1 yıl önce alışveriş yapan müşterilere yeni sezonu duyur":                  "Alışveriş koşulu için 1-365 gün arasında bir süre",
+		"Son 30 günde 1 yıllık üyelik satın alan müşterilere teşekkür et":           "Alışveriş koşulu için 1-365 gün arasında bir süre",
 		"Samimi bir kampanya yap":                                                   "Brief’te tanınan bir kitle koşulu yok",
 	}
 	for brief, want := range tests {
