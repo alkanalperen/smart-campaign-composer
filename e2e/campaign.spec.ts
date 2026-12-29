@@ -9,7 +9,8 @@ interface Message {
 }
 
 // The whole application runs behind this test: nginx, the API, two workers, the
-// database with the seed data and the mock provider. Only the LLM is a mock.
+// database with the seed data and the mock provider. Only the LLM is a mock. The
+// provider fails now and then, so some messages are sent more than once.
 test('a campaign goes from the brief to the finished dashboard', async ({ page, request }) => {
   await page.goto('/')
   await expect(page.getByText('Sahte LLM çalışıyor')).toBeVisible()

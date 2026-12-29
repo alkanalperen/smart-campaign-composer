@@ -25,7 +25,7 @@ func main() {
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", health.Handler(func(context.Context) error { return nil }))
-	mux.Handle("/messages", mockprovider.New(latency).Handler())
+	mux.Handle("/messages", mockprovider.New(behave).Handler())
 
 	slog.Info("mock provider listening", "addr", addr)
 	if err := httpserver.Run(ctx, addr, mux); err != nil {
@@ -34,7 +34,17 @@ func main() {
 	}
 }
 
-// latency makes a message take between 20 and 100 ms.
-func latency() time.Duration {
-	return 20*time.Millisecond + rand.N(80*time.Millisecond)
+// behave takes 20 to 100 ms for a message. One request in a hundred takes 2 seconds
+// longer, and one in a hundred fails.
+func behave(mockprovider.Message) mockprovider.Behavior {
+	behavior := mockprovider.Behavior{Latency: 20*time.Millisecond + rand.N(80*time.Millisecond)}
+	switch rand.IntN(200) {
+	case 0, 1:
+		behavior.Latency += 2 * time.Second
+	case 2:
+		behavior.Failure = mockprovider.ServerError
+	case 3:
+		behavior.Failure = mockprovider.LostAnswer
+	}
+	return behavior
 }

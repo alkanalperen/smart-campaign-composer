@@ -30,7 +30,7 @@ Each step is a small diff with its own test. Once the diff has been read and app
 
 **28-29 December**
 - [x] 10. Single send: double approval, 3 workers, a worker that crashes mid-send, user records that share an address.
-- [ ] 11. Dropped connection and 5xx: retry with the same key, `unknown`.
+- [x] 11. Dropped connection and 5xx: retry with the same key, `unknown`.
 - [ ] 12. Rate limit and `429`: 95/s per channel across 3 workers combined, `Retry-After` in two formats.
 - [ ] 13. Withdrawn consent: while waiting for the rate limit and between two attempts.
 - [ ] 14. Bad LLM output and prompt injection samples.
@@ -67,6 +67,6 @@ Cut order: tuning rounds first, then dashboard polish. The Phase 3 tests, `make 
 **Technical**
 - V6. The model is `claude-opus-5-6`. A cheaper model is used only if the eval score holds. With this model, requests are stored on Anthropic's side for 30 days; this is not a problem because the briefs are fake data.
 - V7. Claude uses no tools and sees no user data; it sees only the brief and the list of fields. Consent is not a field in the rule.
-- V8. On 5xx, timeouts and dropped connections there are at most 5 attempts; the wait grows and includes random jitter. 4xx other than `429` is not retried and becomes `failed`.
+- V8. On 5xx, timeouts and dropped connections there are at most 5 attempts; the wait grows and includes random jitter. 4xx other than `429` is not retried and becomes `failed`, or `unknown` if an earlier attempt may have delivered the message.
 - V9. Compose starts with 2 workers; the reliability tests run with 3 workers.
 - V10. The mock provider keeps keys in memory and forgets them if it restarts. This is listed as a limitation in the README.

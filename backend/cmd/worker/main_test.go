@@ -45,7 +45,7 @@ func TestEveryAddressGetsOneMessage(t *testing.T) {
 	t.Parallel()
 	const workers, windows = 3, 8
 
-	b := newBackend(t)
+	b := newBackend(t, reliable)
 	campaign := b.createCampaign(t)
 	running := b.startWorkers(t, workers)
 
@@ -93,7 +93,7 @@ func TestEveryAddressGetsOneMessage(t *testing.T) {
 // to repeat exactly these messages, and nobody may get one twice.
 func TestCrashedWorkerLosesAndRepeatsNothing(t *testing.T) {
 	t.Parallel()
-	b := newBackend(t)
+	b := newBackend(t, reliable)
 	campaign := b.createCampaign(t)
 	if response := b.approve(campaign); response.Code != http.StatusNoContent {
 		t.Fatalf("approve: %d %s", response.Code, response.Body)
@@ -124,10 +124,20 @@ func TestCrashedWorkerLosesAndRepeatsNothing(t *testing.T) {
 	if progress := b.progress(t, campaign); progress[0].Sent+progress[1].Sent > 0 {
 		t.Fatalf("progress after the crash = %+v, want nothing sent", progress)
 	}
+	// Otherwise a message without another attempt would wrongly count as not sent.
+	var keys []string
+	for _, m := range b.received.Messages() {
+		keys = append(keys, m.Key)
+	}
+	var noted int
+	err := b.pool.QueryRow(t.Context(), "select count(*) from messages where maybe_delivered and idempotency_key = any($1)", keys).Scan(&noted)
+	if err != nil || noted != len(keys) {
+		t.Errorf("%d of %d delivered messages count as maybe delivered, %v", noted, len(keys), err)
+	}
 
 	// The messages belong to the dead worker for a minute, and so does its lead among
 	// the workers for some seconds. Both are made older instead of waiting.
-	_, err := b.pool.Exec(t.Context(), `
+	_, err = b.pool.Exec(t.Context(), `
 		update river_job set attempted_at = attempted_at - interval '61 seconds' where state = 'running';
 		update river_leader set expires_at = now() - interval '1 second';`)
 	if err != nil {
@@ -145,6 +155,45 @@ func TestCrashedWorkerLosesAndRepeatsNothing(t *testing.T) {
 	}
 }
 
+// A provider that breaks down gets the same message again. It may have taken it the
+// first time, so only the key keeps people from getting it twice.
+func TestFailuresOfTheProviderCauseNoSecondMessage(t *testing.T) {
+	t.Parallel()
+	var mu sync.Mutex
+	known, failures := map[string]bool{}, 0
+	b := newBackend(t, func(m mockprovider.Message) (behavior mockprovider.Behavior) {
+		mu.Lock()
+		defer mu.Unlock()
+		if !known[m.Key] {
+			known[m.Key] = true
+			// One third of the messages each: no failure, an error, a lost answer.
+			behavior.Failure = []mockprovider.Failure{mockprovider.None, mockprovider.ServerError, mockprovider.LostAnswer}[len(known)%3]
+		}
+		if behavior.Failure != mockprovider.None {
+			failures++
+		}
+		return behavior
+	})
+	campaign := b.createCampaign(t)
+	if response := b.approve(campaign); response.Code != http.StatusNoContent {
+		t.Fatalf("approve: %d %s", response.Code, response.Body)
+	}
+	workers := b.startWorkers(t, 3)
+	b.waitUntilSent(t, campaign)
+
+	b.checkOneMessagePerAddress(t, campaign)
+	if got, want := b.requests.Load(), int64(campaign.total()+failures); got != want || failures < campaign.total()/2 {
+		t.Errorf("the provider got %d requests with %d failures, want %d", got, failures, want)
+	}
+	for _, worker := range workers {
+		stop(t, worker)
+	}
+}
+
+func reliable(mockprovider.Message) mockprovider.Behavior {
+	return mockprovider.Behavior{Latency: time.Millisecond}
+}
+
 // backend is everything around the workers: the database with the seed data, the
 // API and a provider.
 type backend struct {
@@ -154,7 +203,7 @@ type backend struct {
 	requests atomic.Int64
 }
 
-func newBackend(t *testing.T) *backend {
+func newBackend(t *testing.T, behave func(mockprovider.Message) mockprovider.Behavior) *backend {
 	t.Helper()
 	pool := dbtest.New(t)
 	if _, err := seed.Load(t.Context(), pool, time.Now()); err != nil {
@@ -167,7 +216,7 @@ func newBackend(t *testing.T) *backend {
 	return &backend{
 		pool:     pool,
 		api:      api.New(pool, queue, llm.Mock{}, nil),
-		received: mockprovider.New(func() time.Duration { return time.Millisecond }),
+		received: mockprovider.New(behave),
 	}
 }
 

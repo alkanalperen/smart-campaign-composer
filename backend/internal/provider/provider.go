@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"time"
 
@@ -17,9 +18,22 @@ import (
 const (
 	requestTimeout = 10 * time.Second
 
+	// connectTimeout is shorter, so a provider that nobody can reach is not mistaken
+	// for one that does not answer.
+	connectTimeout = 5 * time.Second
+
 	// Go keeps only two idle connections per host by default. The workers send
 	// more messages than that at the same time.
 	idleConnections = 100
+)
+
+var (
+	// ErrRefused means that the provider does not want the message. It would give
+	// the same answer again.
+	ErrRefused = errors.New("provider refused the message")
+	// ErrNotTaken means that the provider did not take the message this time, but
+	// may do so later.
+	ErrNotTaken = errors.New("provider did not take the message")
 )
 
 // Message is a message as the provider takes it.
@@ -45,11 +59,18 @@ func New(url string) (*Client, error) {
 	}
 	transport := http.DefaultTransport.(*http.Transport).Clone()
 	transport.MaxIdleConnsPerHost = idleConnections
-	return &Client{url, &http.Client{Transport: transport, Timeout: requestTimeout}}, nil
+	transport.DialContext = (&net.Dialer{Timeout: connectTimeout}).DialContext
+	return &Client{url, &http.Client{
+		Transport: transport,
+		Timeout:   requestTimeout,
+		// The answer to a redirected request would say nothing about the message.
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	}}, nil
 }
 
-// Send hands a message over to the provider with a single request. An error does
-// not mean that the message was not delivered: the answer may have been lost.
+// Send hands a message over to the provider with a single request. After an error
+// other than ErrRefused and ErrNotTaken, the message may have been delivered all the
+// same: the answer may have been lost.
 func (c *Client) Send(ctx context.Context, message Message) error {
 	body, err := json.Marshal(message)
 	if err != nil {
@@ -67,6 +88,10 @@ func (c *Client) Send(ctx context.Context, message Message) error {
 	request.GetBody = nil
 
 	response, err := c.http.Do(request)
+	var network *net.OpError
+	if errors.As(err, &network) && network.Op == "dial" {
+		return fmt.Errorf("%w: %w", ErrNotTaken, err) // There was no connection.
+	}
 	if err != nil {
 		return fmt.Errorf("call provider: %w", err)
 	}
@@ -74,8 +99,14 @@ func (c *Client) Send(ctx context.Context, message Message) error {
 	// The connection can be used again only after the body was read.
 	_, _ = io.Copy(io.Discard, io.LimitReader(response.Body, 64<<10))
 
-	if response.StatusCode != http.StatusAccepted {
+	switch code := response.StatusCode; {
+	case code == http.StatusAccepted:
+		return nil
+	case code == http.StatusTooManyRequests:
+		return fmt.Errorf("%w: %s", ErrNotTaken, response.Status)
+	case code >= 400 && code < 500:
+		return fmt.Errorf("%w: %s", ErrRefused, response.Status)
+	default:
 		return fmt.Errorf("provider answered %s", response.Status)
 	}
-	return nil
 }

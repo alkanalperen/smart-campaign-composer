@@ -15,6 +15,7 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/riverqueue/river"
+	"github.com/riverqueue/river/rivertype"
 
 	"smartcampaign/internal/contact"
 	"smartcampaign/internal/db/dbtest"
@@ -35,7 +36,9 @@ func TestRunSendsEveryMessageOnce(t *testing.T) {
 	}
 	add(t, pool, campaignID, messages...)
 
-	received := mockprovider.New(func() time.Duration { return time.Millisecond })
+	received := mockprovider.New(func(mockprovider.Message) mockprovider.Behavior {
+		return mockprovider.Behavior{Latency: time.Millisecond}
+	})
 	var requests atomic.Int64
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		requests.Add(1)
@@ -122,20 +125,30 @@ func TestRunFinishesOpenRequestBeforeStopping(t *testing.T) {
 // A job can run more than once, for example after a crash. These tests call the
 // worker directly, once for every run of the job.
 func TestWork(t *testing.T) {
-	const pending, sent, skipped = "pending", "sent", "skipped"
+	const pending, sent, skipped, failed, unknown = "pending", "sent", "skipped", "failed", "unknown"
+	const lostAnswer = "update messages set maybe_delivered = true;" // An earlier attempt got no answer.
+	const noConsent = "update contacts set consent = false where user_id = 1 and channel = 'sms';"
 	broken := errors.New("connection lost")
 
 	tests := map[string]struct {
 		prepare     string // Changes the database before the job runs.
+		attempt     int    // The first one if it is missing.
 		providerErr error
 		wantErr     error
 		wantStatus  string
+		wantMaybe   bool // The message counts as maybe delivered.
 		wantRequest bool
 	}{
-		"sends the message": {wantStatus: sent, wantRequest: true},
+		"sends the message": {wantStatus: sent, wantMaybe: true, wantRequest: true},
 		"skips an address that lost its consent": {
-			prepare:    "update contacts set consent = false where user_id = 1 and channel = 'sms'",
+			prepare:    noConsent,
 			wantStatus: skipped,
+		},
+		"does not know about an address that lost its consent after a lost answer": {
+			prepare:    lostAnswer + noConsent,
+			attempt:    2,
+			wantStatus: unknown,
+			wantMaybe:  true,
 		},
 		"skips an address that another user refused": {
 			prepare: `insert into users values (2, '', 'Van');
@@ -149,17 +162,70 @@ func TestWork(t *testing.T) {
 		"ignores consent for another channel": {
 			prepare:     "update contacts set consent = false where user_id = 1 and channel = 'email'",
 			wantStatus:  sent,
+			wantMaybe:   true,
 			wantRequest: true,
 		},
 		"does not send a finished message again": {
 			prepare:    "update messages set status = 'sent'",
 			wantStatus: sent,
 		},
-		"leaves the message open when the provider fails": {
+		"tries again after a lost answer": {
+			attempt:     4,
 			providerErr: broken,
 			wantErr:     broken,
 			wantStatus:  pending,
+			wantMaybe:   true,
 			wantRequest: true,
+		},
+		"does not know after the last lost answer": {
+			attempt:     5,
+			providerErr: broken,
+			wantStatus:  unknown,
+			wantMaybe:   true,
+			wantRequest: true,
+		},
+		"tries again if the provider did not take the message": {
+			providerErr: provider.ErrNotTaken,
+			wantErr:     provider.ErrNotTaken,
+			wantStatus:  pending,
+			wantRequest: true,
+		},
+		"fails if the provider never took the message": {
+			attempt:     5,
+			providerErr: provider.ErrNotTaken,
+			wantStatus:  failed,
+			wantRequest: true,
+		},
+		"does not know if only the last attempt certainly failed": {
+			prepare:     lostAnswer,
+			attempt:     5,
+			providerErr: provider.ErrNotTaken,
+			wantStatus:  unknown,
+			wantMaybe:   true,
+			wantRequest: true,
+		},
+		"does not repeat a message that the provider refuses": {
+			providerErr: provider.ErrRefused,
+			wantStatus:  failed,
+			wantRequest: true,
+		},
+		"does not know if the provider refuses after a lost answer": {
+			prepare:     lostAnswer,
+			attempt:     2,
+			providerErr: provider.ErrRefused,
+			wantStatus:  unknown,
+			wantMaybe:   true,
+			wantRequest: true,
+		},
+		"does not know after a crash in the last attempt": {
+			prepare:    lostAnswer,
+			attempt:    6,
+			wantStatus: unknown,
+			wantMaybe:  true,
+		},
+		"fails without a request if the attempts ran out before": {
+			attempt:    6,
+			wantStatus: failed,
 		},
 	}
 	for name, tt := range tests {
@@ -174,13 +240,16 @@ func TestWork(t *testing.T) {
 			fake := &fakeProvider{err: tt.providerErr}
 			key := keyOf(campaignID, sms(1))
 
-			err := work(t, pool, fake, key)
+			err := work(t, pool, fake, key, max(tt.attempt, 1))
 
 			if !errors.Is(err, tt.wantErr) {
 				t.Errorf("Work returned %v, want %v", err, tt.wantErr)
 			}
 			if got := status(t, pool, key); got != tt.wantStatus {
 				t.Errorf("status = %s, want %s", got, tt.wantStatus)
+			}
+			if got := maybeDelivered(t, pool, key); got != tt.wantMaybe {
+				t.Errorf("maybe delivered = %v, want %v", got, tt.wantMaybe)
 			}
 			var want []provider.Message
 			if tt.wantRequest {
@@ -202,11 +271,11 @@ func TestWorkRepeatsFailedMessageUnchanged(t *testing.T) {
 	key := keyOf(campaignID, email(1))
 	fake := &fakeProvider{err: errors.New("no answer")}
 
-	if err := work(t, pool, fake, key); err == nil {
+	if err := work(t, pool, fake, key, 1); err == nil {
 		t.Fatal("Work reported no error, so the queue would not call it again")
 	}
 	fake.err = nil
-	if err := work(t, pool, fake, key); err != nil {
+	if err := work(t, pool, fake, key, 2); err != nil {
 		t.Fatalf("second Work: %v", err)
 	}
 
@@ -247,6 +316,11 @@ func TestAddWritesMessagesAndJobsTogether(t *testing.T) {
 	add(t, pool, campaignID, sms(1), email(1))
 	if got := count("messages"); got != 2 {
 		t.Errorf("%d messages were added, want 2", got)
+	}
+	// After a crash in the last attempt, one more run writes down the result. Without
+	// it the message would wait forever.
+	if got := count(fmt.Sprintf("river_job where max_attempts > %d", maxAttempts)); got != 2 {
+		t.Errorf("%d jobs may run more than %d times, want 2", got, maxAttempts)
 	}
 	// With a queue of its own, a slow channel does not hold up the other one.
 	for _, queue := range []string{"sms", "email"} {
@@ -315,10 +389,19 @@ func (f *fakeProvider) Send(_ context.Context, message provider.Message) error {
 	return f.err
 }
 
-func work(t *testing.T, pool *pgxpool.Pool, p Provider, key string) error {
+func work(t *testing.T, pool *pgxpool.Pool, p Provider, key string, attempt int) error {
 	t.Helper()
 	w := &worker{pool: pool, provider: p}
-	return w.Work(t.Context(), &river.Job[sendJob]{Args: sendJob{key}})
+	return w.Work(t.Context(), &river.Job[sendJob]{JobRow: &rivertype.JobRow{Attempt: attempt}, Args: sendJob{key}})
+}
+
+func maybeDelivered(t *testing.T, pool *pgxpool.Pool, key string) (maybe bool) {
+	t.Helper()
+	err := pool.QueryRow(t.Context(), "select maybe_delivered from messages where idempotency_key = $1", key).Scan(&maybe)
+	if err != nil {
+		t.Fatalf("read message: %v", err)
+	}
+	return maybe
 }
 
 func sms(userID int64) Message {

@@ -22,18 +22,36 @@ type Message struct {
 	Body    string          `json:"body"`
 }
 
+// Behavior is how the provider treats a request. The zero value takes the message
+// at once.
+type Behavior struct {
+	Latency time.Duration
+	Failure Failure
+}
+
+// Failure is what goes wrong with a request.
+type Failure int
+
+const (
+	None Failure = iota
+	// ServerError answers with 503 and does not take the message.
+	ServerError
+	// LostAnswer takes the message, but the connection breaks before the answer.
+	LostAnswer
+)
+
 // Provider accepts messages over HTTP.
 type Provider struct {
-	latency func() time.Duration
+	behave func(Message) Behavior
 
 	mu       sync.Mutex
 	known    map[string]bool
 	messages []Message
 }
 
-// New returns a provider that takes as long as latency says for each message.
-func New(latency func() time.Duration) *Provider {
-	return &Provider{latency: latency, known: map[string]bool{}}
+// New returns a provider that treats each request as behave says.
+func New(behave func(Message) Behavior) *Provider {
+	return &Provider{behave: behave, known: map[string]bool{}}
 }
 
 // Handler returns the HTTP interface of the provider:
@@ -66,21 +84,32 @@ func (p *Provider) accept(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	behavior := p.behave(message)
 	select {
-	case <-time.After(p.latency()):
+	case <-time.After(behavior.Latency):
 	case <-r.Context().Done():
 		return
 	}
+	if behavior.Failure == ServerError {
+		http.Error(w, "try again later", http.StatusServiceUnavailable)
+		return
+	}
+	p.deliver(message)
+	if behavior.Failure == LostAnswer {
+		panic(http.ErrAbortHandler) // Closes the connection without an answer.
+	}
+	w.WriteHeader(http.StatusAccepted)
+}
 
+// deliver ignores a key that it knows. The sender gets the same answer as the first
+// time, but the message is not delivered again.
+func (p *Provider) deliver(message Message) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	// A repeated key gets the same answer as the first time, but the message is
-	// not delivered again.
 	if !p.known[message.Key] {
 		p.known[message.Key] = true
 		p.messages = append(p.messages, message)
 	}
-	w.WriteHeader(http.StatusAccepted)
 }
 
 func (p *Provider) list(w http.ResponseWriter, _ *http.Request) {
