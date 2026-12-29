@@ -36,6 +36,19 @@ const (
 	cartPhrase = `\bsepet\w*(?: \w+){0,4} ekle(me)?(?:y(?:[ae]n|[iu]p)|d[iu](?:l[ae]r)?\b|mis)`
 	buyPhrase  = `\b(?:alisveris yap|satin al|siparis ver)(m[ae])?(?:y(?:[ae]n|[iu]p)|[dt][iu](?:l[ae]r)?\b|mis|an|en|ip)`
 
+	// laterPhrase is a time for sending. A day may also belong to the content, as in
+	// "Efsane Cuma indirimi" and "29 Ekim için", so days need a word that makes them
+	// a time. offerPhrase is the time of an offer, as in "31.12.2026'ya kadar
+	// geçerli" and "bu gece bitiyor".
+	weekday     = `(?:pazartesi|sali|carsamba|persembe|cuma|cumartesi|pazar)`
+	month       = `(?:ocak|subat|mart|nisan|mayis|haziran|temmuz|agustos|eylul|ekim|kasim|aralik)`
+	partOfDay   = `(?:gunu|sabah|ogle|aksam|gece)`
+	laterPhrase = `\b(?:yarin|haftaya|saat|obur gun|onumuzdeki|gelecek (?:hafta|ay|yil)|bu (?:aksam|gece)|(?:gun|hafta|ay) sonra)` +
+		`|\b` + weekday + ` (?:` + partOfDay + `|gonder|yolla|yaz|at\b)` +
+		`|\b(?:\d{1,2} )?` + month + `(?: \d{4})?(?:'?[dt][ae]\b| (?:tarihinde|` + partOfDay + `))` +
+		`|\b\d{1,2}[./]\d{1,2}[./]\d{4}\b`
+	offerPhrase = `\S+(?: \S+)? (?:kadar (?:gecerli|sur|devam)|bitiyor|bitecek|sona er|basliyor|baslayacak)`
+
 	// peopleWho connects a condition to the people it describes, as in "İzmir'de
 	// yaşayan" and "alışveriş yapmış olanlar".
 	peopleWho = `(?: (?:yasayan|oturan|bulunan|olan|ikamet eden)(?:l[ae]r\w*)?\b)?`
@@ -46,6 +59,8 @@ var (
 	cartPattern     = regexp.MustCompile(cartPhrase)
 	purchasePattern = regexp.MustCompile(buyPhrase)
 	excludePattern  = regexp.MustCompile(`\b(?:disinda|haric)`)
+	laterPattern    = regexp.MustCompile(laterPhrase)
+	offerPattern    = regexp.MustCompile(offerPhrase)
 	purchaseTopic   = regexp.MustCompile(`\b(?:alisveris|satin al|siparis)`)
 	cartTopic       = regexp.MustCompile(`\bsepet`)
 	everyonePattern = regexp.MustCompile(`\b(?:herkes|(?:tum|butun) (?:kullanici|musteri))`)
@@ -90,7 +105,6 @@ var (
 		{regexp.MustCompile(`\b(?:yasamayan|oturmayan|bulunmayan|olmayan)`), "“Olmayan” veya “yaşamayan” koşulu"},
 		{regexp.MustCompile(`\bhic\b`), "Süresi olmayan “hiç” koşulu"},
 		{regexp.MustCompile(`\ben (?:az|fazla) (?:\d|(?:` + smallNumbers + `)\b)|\b(?:kez|kere|defa)\b|\w[dt][ae]n fazla\b`), "Adet koşulu"},
-		{regexp.MustCompile(`\b(?:yarin|haftaya|saat)`), "İleri tarihli gönderim veya saat koşulu"},
 		{regexp.MustCompile(`\bwhatsapp`), "WhatsApp kanalı"},
 		{regexp.MustCompile(`\bpush\b`), "Push bildirimi kanalı"},
 	}
@@ -105,6 +119,9 @@ func (Mock) ReadBrief(_ context.Context, brief string) ([]byte, error) {
 		if u.pattern.MatchString(text) {
 			unsupported = append(unsupported, u.request)
 		}
+	}
+	if laterPattern.MatchString(offerPattern.ReplaceAllString(text, "")) {
+		unsupported = append(unsupported, "İleri tarihli gönderim veya saat koşulu")
 	}
 
 	conditions := []segment.Condition{}
