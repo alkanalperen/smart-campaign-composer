@@ -1,6 +1,8 @@
+# A service that crashes starts again. Only `setup` does not, because it runs once.
 services:
   postgres:
     image: postgres:18-alpine
+    restart: unless-stopped
     environment:
       POSTGRES_USER: campaign
       POSTGRES_PASSWORD: campaign
@@ -29,6 +31,7 @@ services:
   api:
     build: backend
     command: api
+    restart: unless-stopped
     environment: *backend-environment
     depends_on: &needs-database
       postgres:
@@ -44,6 +47,7 @@ services:
   worker:
     build: backend
     command: worker
+    restart: unless-stopped
     deploy:
       replicas: 2
     environment:
@@ -57,10 +61,12 @@ services:
   mock-provider:
     build: backend
     command: mockprovider
+    restart: unless-stopped
     healthcheck: *http-healthcheck
 
   frontend:
     build: frontend
+    restart: unless-stopped
     ports:
       - "8080:80"
     depends_on:
