@@ -9,6 +9,7 @@ import {
   type Review,
   type SaveResult,
 } from './api'
+import { llmUnavailable } from './labels'
 
 const props = defineProps<{
   campaignId: string
@@ -48,6 +49,7 @@ const problemTexts: Record<Problem['code'], string> = {
 
 const failures = {
   llm_failed: 'Mesajlar üretilemedi.',
+  llm_unavailable: llmUnavailable,
   unavailable: 'Sunucuya ulaşılamadı.',
 }
 

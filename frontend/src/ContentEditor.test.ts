@@ -128,6 +128,7 @@ test('says that a save failed and saves again on request', async () => {
 
 test.each<[string, (stream: ReturnType<typeof openStream>) => Promise<void>, string]>([
   ['the LLM fails', (stream) => stream.send(event('error', { error: 'llm_failed' })), 'üretilemedi'],
+  ['the LLM is gone', (stream) => stream.send(event('error', { error: 'llm_unavailable' })), 'cevap alınamadı'],
   ['the stream breaks off', (stream) => stream.close(), 'ulaşılamadı'],
 ])('offers another try when %s', async (_, fail, message) => {
   const { editor, stream } = await startWriting()

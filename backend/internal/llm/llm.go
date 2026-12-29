@@ -27,6 +27,10 @@ type Model interface {
 	WriteContent(ctx context.Context, request ContentRequest) iter.Seq2[string, error]
 }
 
+// ErrUnavailable means that the model gave no answer, for example because it
+// cannot be reached or refuses the API key. Another brief would not help.
+var ErrUnavailable = errors.New("no answer from the language model")
+
 // Reading is what a brief asks for.
 type Reading struct {
 	Rule     segment.Rule

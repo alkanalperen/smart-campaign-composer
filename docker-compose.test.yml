@@ -58,6 +58,9 @@ services:
     extends:
       file: docker-compose.yml
       service: api
+    environment:
+      # The tests never call the real Claude, even if .env has a key.
+      ANTHROPIC_API_KEY: ""
 
   worker:
     extends:

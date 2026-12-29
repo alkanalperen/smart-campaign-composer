@@ -32,7 +32,10 @@ services:
     build: backend
     command: api
     restart: unless-stopped
-    environment: *backend-environment
+    environment:
+      <<: *backend-environment
+      # From the file .env. Without a key, the mock LLM answers.
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
     depends_on: &needs-database
       postgres:
         condition: service_healthy

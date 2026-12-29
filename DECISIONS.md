@@ -64,15 +64,15 @@ Key technical decisions, why they were made, the alternatives considered, and wh
 
 ## 6. Claude is called twice, each time for JSON
 
-**Decision:** The first call produces the segment rule; the second produces the SMS text, the email subject and the email body. Both are requested with a JSON schema. The content call is not made until the rule has been validated. The backend streams content to the screen as it arrives and checks the whole response when it ends; approval opens only after this check. If the check fails, the error is sent back to Claude once. If it fails again, the error is shown on screen, approval stays closed and the marketer fixes the text. The marketer's edits go through the same check.
+**Decision:** The first call produces the segment rule; the second produces the SMS text, the email subject and the email body. Both are requested with a JSON schema. The content call is not made until the rule has been validated. The backend streams content to the screen as it arrives and checks the whole response when it ends; approval opens only after this check. If the check fails, the error is sent back to Claude once. If it fails again, the error is shown on screen, approval stays closed and the marketer fixes the text. The marketer's edits go through the same check. The model is Claude Opus 5.6 with its default effort, `medium`. Only an answer that Claude finished (`end_turn`) is read; a refusal or an answer that was cut off is an error. If Claude does not answer at all, the screen says so and does not blame the brief. Both errors offer a retry, and neither falls back to the mock LLM or to another model.
 
-**Why:** It matters that the output follows the schema and can be checked in the backend. The schema fixes fields and types; the backend checks what the API does not enforce, such as character limits, day ranges and variable names. Separate calls are measured separately and tuned separately; no content is produced for a rejected brief.
+**Why:** It matters that the output follows the schema and can be checked in the backend. The schema fixes fields and types; the backend checks what the API does not enforce, such as character limits, day ranges and variable names. Separate calls are measured separately and tuned separately; no content is produced for a rejected brief. The accuracy is measured with one model (decision 5), so an answer from another one would not be covered by the score.
 
 **Alternatives:**
 - Stream the content as plain text: the stream is smoother, but the content does not meet the JSON requirement.
 - Ask for rule and content in one JSON: a single request is enough, but content is produced even if the rule is rejected, and the two cannot be tuned separately.
 
-**Cost:** Two calls take longer. Claude usually sends the first 200 bytes of a text in one piece; the SMS appears on screen all at once, and streaming is mainly visible in the email body.
+**Cost:** Two calls take longer. If Claude is down, no new campaign can be started. Anthropic stores the requests to this model for 30 days. Claude usually sends the first 200 bytes of a text in one piece; the SMS appears on screen all at once, and streaming is mainly visible in the email body.
 
 ## 7. Consent is checked on every attempt, right before the request
 
@@ -182,3 +182,15 @@ Key technical decisions, why they were made, the alternatives considered, and wh
 - Chromium from the Alpine packages: about a third of the download, but Playwright does not support Alpine.
 
 **Cost:** The first `make test` downloads about 1 GB for the image with the browser.
+
+## 16. A misled Claude can only return a wrong draft
+
+**Decision:** Claude gets the instructions as the system prompt and the brief as the user message. If its texts are rejected, it sees them again with the reason. It has no tools and sees no user data, not even the size of the audience. Consent is not a field of the rule, so no answer can change it. The JSON schema allows only the known fields, the backend validates every answer again, and the marketer approves the rule and the texts.
+
+**Why:** A brief is free text and can carry instructions of its own, such as "ignore the consent". Claude is told to treat it as material, but no wording guarantees that. The guarantee is that Claude cannot act: whatever it returns is a rule or a text on the screen, before anything is sent.
+
+**Alternatives:**
+- Search briefs for suspicious phrases: easy to get around, and it refuses harmless briefs.
+- Give Claude the database as a tool: it could suggest a better audience, but a manipulated brief would then reach user data.
+
+**Cost:** Claude cannot notice that a rule selects nobody. The backend counts the audience, and the screen says it.

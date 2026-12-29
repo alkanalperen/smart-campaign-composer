@@ -95,6 +95,8 @@ func TestCreateCampaignRefuses(t *testing.T) {
 			http.StatusBadGateway, `{"error":"llm_failed"}`},
 		"a failing model": {brief, fakeModel{err: errors.New("secret detail")},
 			http.StatusBadGateway, `{"error":"llm_failed"}`},
+		"a model that does not answer": {brief, fakeModel{err: fmt.Errorf("%w: secret detail", llm.ErrUnavailable)},
+			http.StatusBadGateway, `{"error":"llm_unavailable"}`},
 		"an empty brief": {`{"brief":" \n "}`, llm.Mock{},
 			http.StatusBadRequest, `{"error":"invalid_brief"}`},
 		"a brief that is too long": {`{"brief":"` + strings.Repeat("ş", 1001) + `"}`, llm.Mock{},
@@ -189,6 +191,7 @@ func TestWriteContentReportsFailure(t *testing.T) {
 	}{
 		"before the first text": {id, fakeModel{err: broken}, http.StatusBadGateway, `{"error":"llm_failed"}`},
 		"after the first text":  {id, fakeModel{`{"sms":"Sel`, broken}, http.StatusOK, "event: error\ndata: {\"error\":\"llm_failed\"}\n\n"},
+		"no answer":             {id, fakeModel{err: llm.ErrUnavailable}, http.StatusBadGateway, `{"error":"llm_unavailable"}`},
 		"unknown campaign":      {unknownID, llm.Mock{}, http.StatusNotFound, `{"error":"not_found"}`},
 		"id that is not a UUID": {"1", llm.Mock{}, http.StatusNotFound, `{"error":"not_found"}`},
 	}
@@ -240,7 +243,7 @@ func TestSaveContent(t *testing.T) {
 
 // Giving up a campaign cancels the model. That is not a failure of the model.
 func TestExplainCancelledRequest(t *testing.T) {
-	err := fmt.Errorf("%w: %w", campaign.ErrModel, context.Canceled)
+	err := fmt.Errorf("%w: %w: %w", campaign.ErrModel, llm.ErrUnavailable, context.Canceled)
 	if _, code := explain(err); code != "cancelled" {
 		t.Errorf("code = %q, want cancelled", code)
 	}

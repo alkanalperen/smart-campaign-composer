@@ -192,6 +192,9 @@ func explain(err error) (status int, code string) {
 		return http.StatusUnprocessableEntity, "invalid_content"
 	case errors.Is(err, campaign.ErrEmptyAudience):
 		return http.StatusConflict, "empty_audience"
+	case errors.Is(err, llm.ErrUnavailable):
+		slog.Error("language model", "error", err)
+		return http.StatusBadGateway, "llm_unavailable"
 	case errors.Is(err, campaign.ErrModel):
 		slog.Error("language model", "error", err)
 		return http.StatusBadGateway, "llm_failed"

@@ -10,7 +10,7 @@ import {
 } from './api'
 import ApprovalPanel, { type ApprovalState } from './ApprovalPanel.vue'
 import ContentEditor from './ContentEditor.vue'
-import { channelNames } from './labels'
+import { channelNames, llmUnavailable } from './labels'
 import { describeRule } from './ruleText'
 import SendingDashboard from './SendingDashboard.vue'
 
@@ -20,6 +20,7 @@ const example =
 const failures = {
   invalid_brief: 'Brief boş olamaz, en fazla 1000 karakter olabilir ve yalnızca metin içerebilir.',
   llm_failed: 'Brief’ten geçerli bir kitle kuralı çıkarılamadı.',
+  llm_unavailable: llmUnavailable,
   unavailable: 'Sunucuya ulaşılamadı.',
 }
 

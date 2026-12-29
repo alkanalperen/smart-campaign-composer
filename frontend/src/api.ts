@@ -18,10 +18,13 @@ export interface Campaign {
   counts: Record<Channel, number>
 }
 
+/** The LLM gave an unusable answer, or none at all. */
+export type LLMFailure = 'llm_failed' | 'llm_unavailable'
+
 export type CreateResult =
   | { kind: 'created'; campaign: Campaign }
   | { kind: 'unsupported'; requests: string[] }
-  | { kind: 'failed'; reason: 'invalid_brief' | 'llm_failed' | 'unavailable' }
+  | { kind: 'failed'; reason: 'invalid_brief' | LLMFailure | 'unavailable' }
 
 /** Resolves with a result for every outcome, so callers need no try/catch. */
 export async function createCampaign(brief: string): Promise<CreateResult> {
@@ -34,7 +37,7 @@ export async function createCampaign(brief: string): Promise<CreateResult> {
     const body = await response.json()
     if (response.status === 201) return { kind: 'created', campaign: body }
     if (body.error === 'unsupported') return { kind: 'unsupported', requests: body.unsupported }
-    if (body.error === 'invalid_brief' || body.error === 'llm_failed') {
+    if (body.error === 'invalid_brief' || isLLMFailure(body.error)) {
       return { kind: 'failed', reason: body.error }
     }
   } catch {
@@ -101,7 +104,7 @@ export interface Review {
 
 export type WriteResult =
   | { kind: 'done'; review: Review }
-  | { kind: 'failed'; reason: 'llm_failed' | 'already_approved' | 'unavailable' }
+  | { kind: 'failed'; reason: LLMFailure | 'already_approved' | 'unavailable' }
 
 /** Lets the LLM write the texts. show gets everything written so far. */
 export async function writeContent(
@@ -131,7 +134,11 @@ export async function writeContent(
 }
 
 function writeFailure(error: string) {
-  return error === 'llm_failed' || error === 'already_approved' ? error : 'unavailable'
+  return error === 'already_approved' || isLLMFailure(error) ? error : 'unavailable'
+}
+
+function isLLMFailure(error: string): error is LLMFailure {
+  return error === 'llm_failed' || error === 'llm_unavailable'
 }
 
 export type SaveResult =

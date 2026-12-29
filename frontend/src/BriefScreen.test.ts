@@ -80,12 +80,16 @@ test('explains what does not fit and shows no audience', async () => {
   expect(screen.find('[data-test="audience"]').exists()).toBe(false)
 })
 
-test('offers a retry when the LLM fails', async () => {
+// Only an unusable answer is a reason to change the brief.
+test.each([
+  ['llm_failed', 'kitle kuralı'],
+  ['llm_unavailable', 'cevap alınamadı'],
+])('offers a retry after %s', async (error, message) => {
   let attempts = 0
   const { screen } = await submitBrief(async () =>
-    ++attempts === 1 ? Response.json({ error: 'llm_failed' }, { status: 502 }) : created(),
+    ++attempts === 1 ? Response.json({ error }, { status: 502 }) : created(),
   )
-  await vi.waitFor(() => expect(screen.get('[role="alert"]').text()).toContain('kitle kuralı'))
+  await vi.waitFor(() => expect(screen.get('[role="alert"]').text()).toContain(message))
 
   await screen.get('[role="alert"] button').trigger('click')
 

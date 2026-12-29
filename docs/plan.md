@@ -22,7 +22,7 @@ Each step is a small diff with its own test. Once the diff has been read and app
 ## Phase 2 · Real Claude
 
 **28 December**
-- [ ] 8. Claude client: two calls and their error paths. Without a key, the mock LLM runs. `.env.example` shows the key setting.
+- [x] 8. Claude client: two calls and their error paths. Without a key, the mock LLM runs. `.env.example` shows the key setting.
 - [ ] 9. `make eval`: 30 briefs, first score.
 
 ## Phase 3 · Reliability, test first

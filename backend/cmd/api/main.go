@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 	"time"
 
@@ -43,8 +44,19 @@ func run(ctx context.Context) error {
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", health.Handler(pool.Ping))
-	mux.Handle("/api/", api.New(pool, queue, llm.Mock{Delay: 40 * time.Millisecond}, ctx.Done()))
+	mux.Handle("/api/", api.New(pool, queue, chooseModel(os.Getenv("ANTHROPIC_API_KEY")), ctx.Done()))
 
 	slog.Info("api listening", "addr", addr)
 	return httpserver.Run(ctx, addr, mux)
+}
+
+// chooseModel returns Claude, or the mock LLM if there is no API key. A key that
+// does not work is an error on the screen and never leads to the mock.
+func chooseModel(apiKey string) llm.Model {
+	apiKey = strings.TrimSpace(apiKey)
+	if apiKey == "" {
+		slog.Warn("ANTHROPIC_API_KEY is not set, so the mock LLM answers")
+		return llm.Mock{Delay: 40 * time.Millisecond}
+	}
+	return llm.NewClaude(apiKey)
 }

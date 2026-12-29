@@ -1,0 +1,137 @@
+package llm
+
+import (
+	"context"
+	"fmt"
+	"iter"
+	"log/slog"
+	"strings"
+	"time"
+
+	"github.com/anthropics/anthropic-sdk-go/v2"
+	"github.com/anthropics/anthropic-sdk-go/v2/option"
+)
+
+const (
+	claudeModel = anthropic.ModelClaudeOpus5_6
+
+	// claudeEffort is how thoroughly the model thinks. It is the default of the
+	// model, written down here because the accuracy is measured with it.
+	claudeEffort = anthropic.OutputConfigEffortMedium
+
+	// The thinking counts as output too, so this is far more than the texts need.
+	claudeMaxTokens = 16000
+
+	// claudeTimeout covers one answer with the retries of the SDK. nginx waits
+	// longer than two answers take, so the marketer gets our error and not one from
+	// nginx.
+	claudeTimeout = 2 * time.Minute
+)
+
+// Claude is the real model. It gets no tools and sees nothing but the brief and
+// the instructions in prompt.go.
+type Claude struct {
+	client  anthropic.Client
+	timeout time.Duration
+}
+
+// NewClaude returns a model that uses the given API key.
+func NewClaude(apiKey string, options ...option.RequestOption) Claude {
+	options = append([]option.RequestOption{option.WithAPIKey(apiKey)}, options...)
+	return Claude{anthropic.NewClient(options...), claudeTimeout}
+}
+
+// ReadBrief implements Model.
+func (c Claude) ReadBrief(ctx context.Context, brief string) ([]byte, error) {
+	ctx, cancel := context.WithTimeout(ctx, c.timeout)
+	defer cancel()
+
+	response, err := c.client.Messages.New(ctx, claudeRequest(readingInstructions, readingSchema, userMessage(brief)))
+	if err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrUnavailable, err)
+	}
+	slog.Info("Claude read a brief", "stop_reason", response.StopReason,
+		"input_tokens", response.Usage.InputTokens, "output_tokens", response.Usage.OutputTokens)
+	if err := checkStopReason(response.StopReason); err != nil {
+		return nil, err
+	}
+
+	var answer strings.Builder
+	for _, block := range response.Content {
+		if text, ok := block.AsAny().(anthropic.TextBlock); ok {
+			answer.WriteString(text.Text)
+		}
+	}
+	return []byte(answer.String()), nil
+}
+
+// WriteContent implements Model.
+func (c Claude) WriteContent(ctx context.Context, request ContentRequest) iter.Seq2[string, error] {
+	return func(yield func(string, error) bool) {
+		ctx, cancel := context.WithTimeout(ctx, c.timeout)
+		defer cancel()
+
+		stream := c.client.Messages.NewStreaming(ctx, claudeRequest(
+			contentInstructions(request.Channels), contentSchema(request.Channels), contentMessages(request)...))
+		defer stream.Close()
+
+		var stopReason anthropic.StopReason
+		for stream.Next() {
+			switch event := stream.Current().AsAny().(type) {
+			case anthropic.ContentBlockDeltaEvent:
+				if text, ok := event.Delta.AsAny().(anthropic.TextDelta); ok && !yield(text.Text, nil) {
+					return
+				}
+			case anthropic.MessageDeltaEvent:
+				stopReason = event.Delta.StopReason
+				slog.Info("Claude wrote texts", "stop_reason", stopReason,
+					"input_tokens", event.Usage.InputTokens, "output_tokens", event.Usage.OutputTokens)
+			}
+		}
+		if err := stream.Err(); err != nil {
+			yield("", fmt.Errorf("%w: %w", ErrUnavailable, err))
+		} else if err := checkStopReason(stopReason); err != nil {
+			yield("", err)
+		}
+	}
+}
+
+func claudeRequest(instructions string, schema map[string]any, messages ...anthropic.MessageParam) anthropic.MessageNewParams {
+	return anthropic.MessageNewParams{
+		Model:     claudeModel,
+		MaxTokens: claudeMaxTokens,
+		System:    []anthropic.TextBlockParam{{Text: instructions}},
+		Messages:  messages,
+		OutputConfig: anthropic.OutputConfigParam{
+			Effort: claudeEffort,
+			Format: anthropic.JSONOutputFormatParam{Schema: schema},
+		},
+	}
+}
+
+// contentMessages holds the brief and, on the second attempt, the first answer
+// with the reason why it was rejected.
+func contentMessages(request ContentRequest) []anthropic.MessageParam {
+	messages := []anthropic.MessageParam{userMessage(request.Brief)}
+	if request.Rejected == nil {
+		return messages
+	}
+	// The API does not accept an empty message.
+	if request.Rejected.Answer != "" {
+		messages = append(messages, anthropic.NewAssistantMessage(anthropic.NewTextBlock(request.Rejected.Answer)))
+	}
+	return append(messages, userMessage("This answer was rejected: "+request.Rejected.Reason+". Correct it and write all texts again."))
+}
+
+func userMessage(text string) anthropic.MessageParam {
+	return anthropic.NewUserMessage(anthropic.NewTextBlock(text))
+}
+
+// checkStopReason accepts only an answer that Claude finished. Any other answer,
+// such as a refusal or one that was cut off, does not have to match the schema.
+func checkStopReason(reason anthropic.StopReason) error {
+	if reason != anthropic.StopReasonEndTurn {
+		return fmt.Errorf("Claude stopped without a complete answer: %q", reason)
+	}
+	return nil
+}
