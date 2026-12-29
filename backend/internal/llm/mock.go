@@ -28,9 +28,13 @@ type Mock struct {
 // The patterns below run on folded text: lowercase, without Turkish letters.
 const (
 	smallNumbers = `bir|iki|uc|dort|bes|alti|yedi|sekiz|dokuz|on`
-	cartPhrase   = `\bsepet\w*(?: \w+){0,4} ekle(me)?(?:y|d|mis)`
-	buyPhrase    = `\b(?:alisveris yap|satin al|siparis ver)(m[ae])?(?:y|d|t|mis|an|en|ip)`
 	people       = `(?:kullanici|musteri|kisi|uye|abone|takipci|herkes)`
+
+	// Only forms that say what people did: "ekleyen", "ekleyip", "ekledi" and
+	// "eklemiş". Other forms belong to the content, as in "alışveriş yapmaya davet
+	// et" and "sepetine eklediği ürünler".
+	cartPhrase = `\bsepet\w*(?: \w+){0,4} ekle(me)?(?:y(?:[ae]n|[iu]p)|d[iu](?:l[ae]r)?\b|mis)`
+	buyPhrase  = `\b(?:alisveris yap|satin al|siparis ver)(m[ae])?(?:y(?:[ae]n|[iu]p)|[dt][iu](?:l[ae]r)?\b|mis|an|en|ip)`
 
 	// peopleWho connects a condition to the people it describes, as in "İzmir'de
 	// yaşayan" and "alışveriş yapmış olanlar".
@@ -121,23 +125,22 @@ func (Mock) ReadBrief(_ context.Context, brief string) ([]byte, error) {
 		{"cart_add", "Sepet koşulu", cartTopic, cartPattern},
 		{"purchase", "Alışveriş koşulu", purchaseTopic, purchasePattern},
 	} {
-		match := event.pattern.FindStringSubmatchIndex(text)
-		if match == nil {
-			if event.topic.MatchString(text) {
-				unsupported = append(unsupported, event.request+" (sahte LLM bu ifadeyi çözemedi)")
+		matches := event.pattern.FindAllStringSubmatchIndex(text, -1)
+		if matches == nil && event.topic.MatchString(text) {
+			unsupported = append(unsupported, event.request+" (sahte LLM bu ifadeyi çözemedi)")
+		}
+		for _, match := range matches {
+			days, ok := lastPeriod(text[:match[1]])
+			if !ok {
+				unsupported = append(unsupported, event.request+" için 1-365 gün arasında bir süre")
+				continue
 			}
-			continue
+			operator := "in_last_days"
+			if negated := match[2] >= 0; negated {
+				operator = "not_in_last_days"
+			}
+			conditions = append(conditions, condition(event.field, operator, days))
 		}
-		days, ok := lastPeriod(text[:match[1]])
-		if !ok {
-			unsupported = append(unsupported, event.request+" için 1-365 gün arasında bir süre")
-			continue
-		}
-		operator := "in_last_days"
-		if negated := match[2] >= 0; negated {
-			operator = "not_in_last_days"
-		}
-		conditions = append(conditions, condition(event.field, operator, days))
 	}
 
 	if len(unsupported) == 0 {
