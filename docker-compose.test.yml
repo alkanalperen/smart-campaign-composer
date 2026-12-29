@@ -5,6 +5,9 @@ name: smart-campaign-composer-test
 services:
   postgres:
     image: postgres:18-alpine
+    # The tests of many packages run at once, and every pool grows with the number of
+    # CPUs. The usual 100 connections are too few on a large machine.
+    command: postgres -c max_connections=500
     environment:
       POSTGRES_USER: campaign
       POSTGRES_PASSWORD: campaign

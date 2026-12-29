@@ -3,8 +3,6 @@ package main
 import (
 	"context"
 	"encoding/json/v2"
-	"net/url"
-	"os"
 	"strings"
 	"testing"
 	"time"
@@ -22,12 +20,7 @@ func TestScoreOfExpectedAnswers(t *testing.T) {
 	if _, err := seed.Load(t.Context(), pool, time.Now()); err != nil {
 		t.Fatalf("load the seed data: %v", err)
 	}
-	database, err := url.Parse(os.Getenv("TEST_DATABASE_URL"))
-	if err != nil {
-		t.Fatalf("parse the database URL: %v", err)
-	}
-	database.Path = pool.Config().ConnConfig.Database
-	t.Setenv("DATABASE_URL", database.String())
+	t.Setenv("DATABASE_URL", dbtest.URL(t, pool))
 	samples, err := eval.Samples()
 	if err != nil {
 		t.Fatalf("Samples: %v", err)

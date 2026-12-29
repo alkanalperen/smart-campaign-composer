@@ -5,6 +5,7 @@ package dbtest
 import (
 	"context"
 	"crypto/rand"
+	"net/url"
 	"os"
 	"strings"
 	"testing"
@@ -20,12 +21,12 @@ import (
 func New(t *testing.T) *pgxpool.Pool {
 	t.Helper()
 
-	url := os.Getenv("TEST_DATABASE_URL")
-	if url == "" {
+	server := os.Getenv("TEST_DATABASE_URL")
+	if server == "" {
 		t.Fatal("TEST_DATABASE_URL is not set; run the tests with `make test`")
 	}
 
-	admin, err := pgx.Connect(t.Context(), url)
+	admin, err := pgx.Connect(t.Context(), server)
 	if err != nil {
 		t.Fatalf("connect to create a test database: %v", err)
 	}
@@ -42,7 +43,7 @@ func New(t *testing.T) *pgxpool.Pool {
 		}
 	})
 
-	config, err := pgxpool.ParseConfig(url)
+	config, err := pgxpool.ParseConfig(server)
 	if err != nil {
 		t.Fatalf("parse database url: %v", err)
 	}
@@ -57,4 +58,16 @@ func New(t *testing.T) *pgxpool.Pool {
 		t.Fatalf("migrate test database: %v", err)
 	}
 	return pool
+}
+
+// URL returns the address of a database that New created, for code that opens it by
+// itself.
+func URL(t *testing.T, pool *pgxpool.Pool) string {
+	t.Helper()
+	address, err := url.Parse(os.Getenv("TEST_DATABASE_URL"))
+	if err != nil {
+		t.Fatalf("parse TEST_DATABASE_URL: %v", err)
+	}
+	address.Path = pool.Config().ConnConfig.Database
+	return address.String()
 }
