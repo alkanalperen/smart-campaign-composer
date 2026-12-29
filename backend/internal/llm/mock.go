@@ -232,8 +232,7 @@ func (m Mock) WriteContent(ctx context.Context, request ContentRequest) iter.Seq
 	}
 	if slices.Contains(request.Channels, contact.Email) {
 		texts.EmailSubject = "{{first_name}}, " + offer
-		texts.EmailBody = "Merhaba {{first_name}},\n\n" + reminder + "Bugün " + offer +
-			".\n\nBu metni sahte LLM yazdı. Göndermeden önce düzenleyebilirsin.\n\nSevgiler"
+		texts.EmailBody = "Merhaba {{first_name}},\n\n" + reminder + "Bugün " + offer + ".\n\nSevgiler"
 	}
 
 	return func(yield func(string, error) bool) {

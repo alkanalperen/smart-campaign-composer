@@ -129,16 +129,21 @@ func TestWriteContentReportsBrokenStream(t *testing.T) {
 func TestMockWritesValidContent(t *testing.T) {
 	const cartBrief = "Son 30 günde sepetine ürün ekleyenlere %30 indirim hatırlatması gönder"
 
+	// The texts go out as they are if nobody edits them, so they must not talk to
+	// the marketer.
+	const cartEmail = "Merhaba {{first_name}},\n\nSepetindeki ürünleri unutma. Bugün %30 indirim seni bekliyor.\n\nSevgiler"
+
 	tests := map[string]struct {
-		brief    string
-		channels []contact.Channel
-		wantSMS  string
+		brief     string
+		channels  []contact.Channel
+		wantSMS   string
+		wantEmail string
 	}{
 		"discount and cart": {cartBrief, []contact.Channel{contact.SMS, contact.Email},
-			"Merhaba {{first_name}}, %30 indirim seni bekliyor! Sepetindeki ürünleri unutma. Kaçırma."},
+			"Merhaba {{first_name}}, %30 indirim seni bekliyor! Sepetindeki ürünleri unutma. Kaçırma.", cartEmail},
 		"nothing recognized": {"Bayram mesajı", []contact.Channel{contact.SMS},
-			"Merhaba {{first_name}}, sana özel bir sürprizimiz var! Kaçırma."},
-		"email only": {cartBrief, []contact.Channel{contact.Email}, ""},
+			"Merhaba {{first_name}}, sana özel bir sürprizimiz var! Kaçırma.", ""},
+		"email only": {cartBrief, []contact.Channel{contact.Email}, "", cartEmail},
 	}
 	for name, tt := range tests {
 		t.Run(name, func(t *testing.T) {
@@ -155,6 +160,9 @@ func TestMockWritesValidContent(t *testing.T) {
 			}
 			if got.SMS != tt.wantSMS {
 				t.Errorf("SMS = %q, want %q", got.SMS, tt.wantSMS)
+			}
+			if got.EmailBody != tt.wantEmail {
+				t.Errorf("email = %q, want %q", got.EmailBody, tt.wantEmail)
 			}
 		})
 	}
