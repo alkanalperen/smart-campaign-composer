@@ -1,6 +1,6 @@
-import { mount, type VueWrapper } from '@vue/test-utils'
-import { expect, test, vi } from 'vitest'
-import type { Campaign, Content } from './api'
+import { enableAutoUnmount, mount, type VueWrapper } from '@vue/test-utils'
+import { afterEach, beforeEach, expect, test, vi } from 'vitest'
+import type { Campaign, Content, Review } from './api'
 import BriefScreen from './BriefScreen.vue'
 import ContentEditor from './ContentEditor.vue'
 import SendingDashboard from './SendingDashboard.vue'
@@ -20,6 +20,11 @@ const campaign: Campaign = {
 
 const created = (changes: Partial<Campaign> = {}) =>
   Response.json({ ...campaign, ...changes }, { status: 201 })
+
+// The address names the campaign, and the screen listens to it, so neither must
+// leak into the next test.
+beforeEach(() => history.replaceState(null, '', '/'))
+enableAutoUnmount(afterEach)
 
 async function submitBrief(respond: () => Promise<Response>) {
   const fetch = vi.fn((_url: string, _options: RequestInit) => respond())
@@ -257,4 +262,97 @@ test.each<[string, (screen: VueWrapper) => Promise<void>]>([
   await change(screen)
 
   expect(screen.find('[data-test="unsupported"]').exists()).toBe(false)
+})
+
+const review: Review = {
+  content: texts,
+  problems: [],
+  lengths: { sms: 5, email_subject: 4, email_body: 5 },
+  previews: { named: texts, unnamed: texts },
+}
+
+/** Opens the page as a reload does, with the campaign in the address. */
+async function reload(respond: () => Promise<Response>) {
+  history.replaceState(null, '', '/#7')
+  const fetch = vi.fn((_url: string) => respond())
+  vi.stubGlobal('fetch', fetch)
+  const screen = mount(BriefScreen, { global: { stubs: { SendingDashboard: true } } })
+  return { screen, fetch }
+}
+
+const saved = (changes: object = {}) =>
+  Response.json({ ...campaign, id: '7', brief: 'İstanbul’a yaz', approved: false, review, ...changes })
+
+test('names the campaign in the address until it is given up', async () => {
+  const { screen } = await submitBrief(async () => created())
+  await vi.waitFor(() => expect(location.hash).toBe('#1'))
+
+  await screen.get('form button').trigger('click')
+
+  expect(location.hash).toBe('')
+})
+
+test('brings a draft with its texts back after a reload', async () => {
+  const { screen, fetch } = await reload(async () => saved())
+
+  await vi.waitFor(() => expect(screen.find('[data-test="audience"]').exists()).toBe(true))
+  expect(fetch.mock.calls).toEqual([['/api/campaigns/7']])
+  expect(screen.get<HTMLTextAreaElement>('#brief').element.value).toBe('İstanbul’a yaz')
+  expect(screen.get<HTMLTextAreaElement>('#sms').element.value).toBe('Selam')
+  const approve = screen.get('[data-test="approval"] button')
+  expect(approve.attributes()).not.toHaveProperty('disabled')
+  expect(screen.findComponent(SendingDashboard).exists()).toBe(false)
+})
+
+// Otherwise the marketer would start the same campaign again, and the same people
+// would get two messages.
+test('brings an approved campaign with its dashboard back after a reload', async () => {
+  const { screen } = await reload(async () => saved({ approved: true }))
+
+  await vi.waitFor(() => expect(screen.get('[data-test="approval"]').text()).toContain('onaylandı'))
+  expect(screen.get('[data-test="approval"]').text()).toContain('1.297 SMS')
+  expect(screen.find('[data-test="approval"] button').exists()).toBe(false)
+  expect(screen.findComponent(ContentEditor).props('locked')).toBe(true)
+  expect(screen.findComponent(SendingDashboard).props('campaignId')).toBe('7')
+  expect(screen.get('form button').text()).toBe('Yeni kampanya')
+})
+
+test('offers no empty form while the campaign of the address cannot be loaded', async () => {
+  let attempts = 0
+  const { screen } = await reload(async () =>
+    ++attempts === 1 ? Response.json({ error: 'internal' }, { status: 500 }) : saved(),
+  )
+  expect(screen.find('form').exists()).toBe(false)
+  await vi.waitFor(() => expect(screen.get('[role="alert"]').text()).toContain('yüklenemedi'))
+  expect(screen.find('form').exists()).toBe(false)
+  expect(location.hash).toBe('#7')
+
+  await screen.get('[role="alert"] button').trigger('click')
+
+  await vi.waitFor(() => expect(screen.find('[data-test="audience"]').exists()).toBe(true))
+})
+
+// The browser does not reload the page when only this part of the address changes.
+// The screen would show one campaign under the address of another.
+test('opens the other campaign when the address changes', async () => {
+  const { screen, fetch } = await reload(async () => saved({ approved: true }))
+  await vi.waitFor(() => expect(screen.findComponent(SendingDashboard).exists()).toBe(true))
+
+  fetch.mockImplementation(async () => saved({ id: '8', brief: 'Ankara’ya yaz' }))
+  location.hash = '#8'
+
+  await vi.waitFor(() =>
+    expect(screen.get<HTMLTextAreaElement>('#brief').element.value).toBe('Ankara’ya yaz'),
+  )
+  expect(fetch).toHaveBeenLastCalledWith('/api/campaigns/8')
+  expect(screen.findComponent(ContentEditor).props('campaignId')).toBe('8')
+  expect(screen.findComponent(ContentEditor).props('locked')).toBe(false)
+  expect(screen.findComponent(SendingDashboard).exists()).toBe(false)
+})
+
+test('starts empty when the campaign of the address does not exist', async () => {
+  const { screen } = await reload(async () => Response.json({ error: 'not_found' }, { status: 404 }))
+  await vi.waitFor(() => expect(screen.find('form').exists()).toBe(true))
+  expect(screen.get<HTMLTextAreaElement>('#brief').element.value).toBe('')
+  expect(location.hash).toBe('')
 })

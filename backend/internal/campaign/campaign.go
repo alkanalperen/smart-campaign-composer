@@ -131,6 +131,42 @@ func SaveContent(ctx context.Context, pool *pgxpool.Pool, id string, edited cont
 	return review, d.save(ctx, pool, review.Content)
 }
 
+// Saved is a campaign with everything the screen needs to show it again.
+type Saved struct {
+	Campaign
+	Brief    string `json:"brief"`
+	Approved bool   `json:"approved"`
+	// Review is nil until the texts are written.
+	Review *Review `json:"review"`
+}
+
+// Load returns a saved campaign. The counts of a draft are those of this moment,
+// the counts of an approved campaign are the approved ones.
+func Load(ctx context.Context, pool *pgxpool.Pool, id string) (Saved, error) {
+	d, err := loadDraft(ctx, pool, id, noLock)
+	if err != nil {
+		return Saved{}, err
+	}
+	saved := Saved{
+		Campaign: Campaign{ID: d.id.String(), Rule: d.rule, Channels: d.channels},
+		Brief:    d.brief,
+		Approved: d.approved,
+	}
+	if d.written {
+		review := d.review(d.content)
+		saved.Review = &review
+	}
+	if d.approved {
+		saved.Counts, err = approvedCounts(ctx, pool, id)
+	} else {
+		saved.Counts, err = segment.Count(ctx, pool, d.rule)
+	}
+	if err != nil {
+		return Saved{}, err
+	}
+	return saved, nil
+}
+
 // draft is a campaign with what is needed to write, check and approve its texts.
 type draft struct {
 	id          pgtype.UUID
@@ -138,6 +174,7 @@ type draft struct {
 	rule        segment.Rule
 	channels    []contact.Channel
 	content     content.Content
+	written     bool // The campaign has texts.
 	approved    bool
 	longestName int
 }
@@ -162,10 +199,10 @@ func loadDraft(ctx context.Context, db database, id string, lock lock) (draft, e
 	}
 	var rule, saved []byte
 	err := db.QueryRow(ctx, `
-		select brief, rule, channels, coalesce(content, '{}'), approved_at is not null,
+		select brief, rule, channels, coalesce(content, '{}'), content is not null, approved_at is not null,
 		       (select coalesce(max(char_length(first_name)), 0) from users)
 		from campaigns where id = $1`+string(lock), d.id).
-		Scan(&d.brief, &rule, &d.channels, &saved, &d.approved, &d.longestName)
+		Scan(&d.brief, &rule, &d.channels, &saved, &d.written, &d.approved, &d.longestName)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return draft{}, ErrNotFound
 	}

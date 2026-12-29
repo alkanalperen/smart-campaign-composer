@@ -43,6 +43,31 @@ export async function createCampaign(brief: string): Promise<CreateResult> {
   return { kind: 'failed', reason: 'unavailable' }
 }
 
+/** A campaign as it was left, for example before the page was reloaded. */
+export interface SavedCampaign extends Campaign {
+  brief: string
+  approved: boolean
+  /** Null until the texts are written. */
+  review: Review | null
+}
+
+export type LoadResult =
+  | { kind: 'loaded'; saved: SavedCampaign }
+  | { kind: 'not_found' }
+  | { kind: 'unavailable' }
+
+export async function loadCampaign(id: string): Promise<LoadResult> {
+  try {
+    const response = await fetch(`/api/campaigns/${encodeURIComponent(id)}`)
+    const body = await response.json()
+    if (response.ok) return { kind: 'loaded', saved: body }
+    if (body.error === 'not_found') return { kind: 'not_found' }
+  } catch {
+    // The network failed, or something other than the API answered.
+  }
+  return { kind: 'unavailable' }
+}
+
 /** Reports whether the mock LLM is in use, or null if the API does not answer. */
 export async function usesMockLLM(): Promise<boolean | null> {
   try {

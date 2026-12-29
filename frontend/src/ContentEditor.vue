@@ -15,6 +15,8 @@ const props = defineProps<{
   channels: Channel[]
   /** Set from the moment of approval, when the texts can no longer change. */
   locked: boolean
+  /** The texts from before a reload, or null if there are none. */
+  saved: Review | null
 }>()
 const emit = defineEmits<{
   /** The texts that can be approved, or null while they cannot. */
@@ -49,8 +51,9 @@ const failures = {
   unavailable: 'Sunucuya ulaşılamadı.',
 }
 
-const texts = reactive<Content>({ sms: '', email_subject: '', email_body: '' })
-const review = ref<Review | null>(null)
+const noTexts: Content = { sms: '', email_subject: '', email_body: '' }
+const texts = reactive<Content>({ ...(props.saved?.content ?? noTexts) })
+const review = ref<Review | null>(props.saved)
 const writing = ref(false)
 const failure = ref<keyof typeof failures | null>(null)
 const saveState = ref<'saved' | 'saving' | 'failed'>('saved')
@@ -66,9 +69,11 @@ watch(
       ? review.value.content
       : null,
   (content) => emit('ready', content),
+  { immediate: true },
 )
 
-let editedByHand = false
+// After a reload nobody knows any more who wrote the texts.
+let editedByHand = props.saved !== null
 let saveTimer: ReturnType<typeof setTimeout> | undefined
 let sending = false
 const abort = new AbortController()
@@ -86,7 +91,7 @@ async function write() {
   const before = { ...texts }
   writing.value = true
   failure.value = null
-  Object.assign(texts, { sms: '', email_subject: '', email_body: '' })
+  Object.assign(texts, noTexts)
   const result = await writeContent(
     props.campaignId,
     (soFar) => Object.assign(texts, soFar),

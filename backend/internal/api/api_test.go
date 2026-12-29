@@ -282,6 +282,56 @@ func TestApprove(t *testing.T) {
 	}
 }
 
+// The page loads the campaign again after a reload.
+func TestLoadCampaign(t *testing.T) {
+	pool := dbtest.New(t)
+	_, err := pool.Exec(t.Context(), `insert into users values (1, 'Ayşe', 'Van'), (2, 'Can', 'Van');
+		insert into contacts values (1, 'sms', '+905000000001', true), (2, 'sms', '+905000000002', true)`)
+	if err != nil {
+		t.Fatalf("insert users: %v", err)
+	}
+	id := insertCampaign(t, pool)
+	path := "/api/campaigns/" + id
+	load := func() string {
+		t.Helper()
+		response := call(t, pool, nil, http.MethodGet, path, "")
+		if response.Code != http.StatusOK {
+			t.Fatalf("code = %d, body = %s", response.Code, response.Body)
+		}
+		return response.Body.String()
+	}
+	want := func(approved, counts, review string) string {
+		return `{"id":"` + id + `","brief":"brief","rule":{"all_users":true,"conditions":[]},"channels":["sms"],` +
+			`"approved":` + approved + `,"counts":` + counts + `,"review":` + review + `}`
+	}
+
+	if got, want := load(), want("false", `{"sms":2,"email":0}`, "null"); !sameJSON(got, want) {
+		t.Errorf("without texts: %s\nwant           %s", got, want)
+	}
+
+	call(t, pool, nil, http.MethodPut, path+"/content", `{"sms":"Selam {{first_name}}"}`)
+	if got, want := load(), want("false", `{"sms":2,"email":0}`, smsReview); !sameJSON(got, want) {
+		t.Errorf("with texts: %s\nwant        %s", got, want)
+	}
+
+	call(t, pool, nil, http.MethodPost, path+"/approval", `{"counts":{"sms":2},"content":{"sms":"Selam {{first_name}}"}}`)
+	// What was approved stays the same when a recipient withdraws consent later.
+	_, err = pool.Exec(t.Context(), `update contacts set consent = false where user_id = 2;
+		update messages set status = 'skipped' where user_id = 2`)
+	if err != nil {
+		t.Fatalf("withdraw consent: %v", err)
+	}
+	if got, want := load(), want("true", `{"sms":2,"email":0}`, smsReview); !sameJSON(got, want) {
+		t.Errorf("approved: %s\nwant      %s", got, want)
+	}
+
+	for _, unknown := range []string{unknownID, "1"} {
+		if response := call(t, pool, nil, http.MethodGet, "/api/campaigns/"+unknown, ""); response.Code != http.StatusNotFound {
+			t.Errorf("%s: code = %d, want %d", unknown, response.Code, http.StatusNotFound)
+		}
+	}
+}
+
 func TestProgressStreamsUntilNothingIsWaiting(t *testing.T) {
 	pool := dbtest.New(t)
 	id := insertPendingMessage(t, pool)

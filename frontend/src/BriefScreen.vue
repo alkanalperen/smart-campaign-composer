@@ -1,6 +1,13 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
-import { createCampaign, type Campaign, type Content, type CreateResult } from './api'
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import {
+  createCampaign,
+  loadCampaign,
+  type Campaign,
+  type Content,
+  type CreateResult,
+  type Review,
+} from './api'
 import ApprovalPanel, { type ApprovalState } from './ApprovalPanel.vue'
 import ContentEditor from './ContentEditor.vue'
 import { channelNames } from './labels'
@@ -19,8 +26,10 @@ const failures = {
 const brief = ref('')
 const loading = ref(false)
 const result = ref<CreateResult | null>(null)
+const savedReview = ref<Review | null>(null)
 const readyContent = ref<Content | null>(null)
 const approval = ref<ApprovalState>('open')
+const restoring = ref<'loading' | 'failed' | null>(null)
 
 const reachesNobody = computed(() => {
   if (result.value?.kind !== 'created') return false
@@ -28,10 +37,47 @@ const reachesNobody = computed(() => {
   return channels.every((channel) => counts[channel] === 0)
 })
 
+// The address names the campaign, so a reload brings it back. An empty screen would
+// invite the marketer to start it again, and the same people would get it twice.
+function putIntoAddress(campaignId: string) {
+  history.replaceState(null, '', campaignId ? `#${campaignId}` : location.pathname)
+}
+
+async function openFromAddress() {
+  brief.value = ''
+  forget()
+  const id = location.hash.slice(1)
+  restoring.value = id ? 'loading' : null
+  if (!id) return
+  const loaded = await loadCampaign(id)
+  if (location.hash.slice(1) !== id) return // The address has changed again.
+  if (loaded.kind === 'unavailable') {
+    restoring.value = 'failed'
+    return
+  }
+  if (loaded.kind === 'loaded') {
+    const { saved } = loaded
+    brief.value = saved.brief
+    savedReview.value = saved.review
+    approval.value = saved.approved ? 'approved' : 'open'
+    result.value = { kind: 'created', campaign: saved }
+  } else {
+    putIntoAddress('')
+  }
+  restoring.value = null
+}
+onMounted(() => {
+  // The page is not reloaded when only the campaign in the address changes.
+  window.addEventListener('hashchange', openFromAddress)
+  return openFromAddress()
+})
+onBeforeUnmount(() => window.removeEventListener('hashchange', openFromAddress))
+
 async function submit() {
   loading.value = true
   result.value = null
   result.value = await createCampaign(brief.value)
+  if (result.value.kind === 'created') putIntoAddress(result.value.campaign.id)
   loading.value = false
 }
 
@@ -39,11 +85,17 @@ const approved = computed(
   () => approval.value === 'approved' || approval.value === 'approved_elsewhere',
 )
 
-function startOver() {
-  if (approved.value) brief.value = ''
+function forget() {
   result.value = null
+  savedReview.value = null
   readyContent.value = null
   approval.value = 'open'
+}
+
+function startOver() {
+  if (approved.value) brief.value = ''
+  forget()
+  putIntoAddress('')
 }
 
 function updateCounts(counts: Campaign['counts']) {
@@ -57,7 +109,13 @@ function useExample() {
 </script>
 
 <template>
-  <form class="card" @submit.prevent="submit">
+  <section v-if="restoring === 'failed'" class="card problem" role="alert">
+    <p>Kampanya yüklenemedi. Sunucuya ulaşılamadı.</p>
+    <button type="button" @click="openFromAddress">Tekrar dene</button>
+  </section>
+  <p v-else-if="restoring === 'loading'" class="card">Kampanya yükleniyor…</p>
+
+  <form v-else class="card" @submit.prevent="submit">
     <label for="brief">Kampanyanı anlat</label>
     <p class="hint">Kime, hangi kanaldan, ne göndermek istediğini yaz.</p>
     <!--
@@ -138,6 +196,7 @@ function useExample() {
       :campaign-id="result.campaign.id"
       :channels="result.campaign.channels"
       :locked="approval !== 'open'"
+      :saved="savedReview"
       @ready="readyContent = $event"
       @approved-elsewhere="approval = 'approved_elsewhere'"
     />

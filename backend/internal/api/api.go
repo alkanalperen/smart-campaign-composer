@@ -40,6 +40,7 @@ func New(pool *pgxpool.Pool, queue *sending.Queue, model llm.Model, stopping <-c
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /api/settings", s.settings)
 	mux.HandleFunc("POST /api/campaigns", s.createCampaign)
+	mux.HandleFunc("GET /api/campaigns/{id}", s.loadCampaign)
 	mux.HandleFunc("POST /api/campaigns/{id}/content", s.writeContent)
 	mux.HandleFunc("PUT /api/campaigns/{id}/content", s.saveContent)
 	mux.HandleFunc("POST /api/campaigns/{id}/approval", s.approve)
@@ -75,6 +76,17 @@ func (s server) createCampaign(w http.ResponseWriter, r *http.Request) {
 		status, code := explain(err)
 		respondError(w, status, code)
 	}
+}
+
+// loadCampaign brings a campaign back after the page was reloaded.
+func (s server) loadCampaign(w http.ResponseWriter, r *http.Request) {
+	saved, err := campaign.Load(r.Context(), s.pool, r.PathValue("id"))
+	if err != nil {
+		status, code := explain(err)
+		respondError(w, status, code)
+		return
+	}
+	respond(w, http.StatusOK, saved)
 }
 
 // writeContent streams the texts while the model writes them. Each "text" event

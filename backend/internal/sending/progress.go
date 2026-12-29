@@ -25,6 +25,11 @@ type Progress struct {
 	Failed  int             `json:"failed"`
 }
 
+// Total is the number of all messages on the channel.
+func (p Progress) Total() int {
+	return p.Pending + p.Sent + p.Skipped + p.Unknown + p.Failed
+}
+
 // ReadProgress returns how far a campaign is, for each of its channels.
 func ReadProgress(ctx context.Context, pool *pgxpool.Pool, campaignID string) ([]Progress, error) {
 	var id pgtype.UUID

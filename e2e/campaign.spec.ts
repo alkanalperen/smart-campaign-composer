@@ -37,11 +37,17 @@ test('a campaign goes from the brief to the finished dashboard', async ({ page, 
   await page.getByLabel('SMS metni').fill('Selam {{first_name}}, sepetin seni bekliyor.')
   await expect(page.getByTestId('sms-preview')).toHaveText('Selam Ayşe, sepetin seni bekliyor.')
 
+  await page.reload()
+  await expect(page.getByLabel('SMS metni')).toHaveValue('Selam {{first_name}}, sepetin seni bekliyor.')
   await approve.click()
   const dashboard = page.getByTestId('dashboard')
   await expect(dashboard.getByRole('status')).toHaveText('Gönderim bitti.', { timeout: 60_000 })
   await expect(dashboard.getByTestId('sms-progress')).toContainText(`${sms} / ${sms} gönderildi`)
   await expect(dashboard.getByTestId('email-progress')).toContainText(`${email} / ${email} gönderildi`)
+
+  await page.reload()
+  await expect(page.getByTestId('approval')).toContainText(`Kampanya onaylandı: ${sms} SMS`)
+  await expect(dashboard.getByRole('status')).toHaveText('Gönderim bitti.')
 
   // The dashboard only repeats what the database says. The provider knows what it
   // really got.

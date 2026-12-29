@@ -20,7 +20,7 @@ async function startWriting(channels: ('sms' | 'email')[] = ['sms', 'email']) {
   const stream = openStream()
   const fetch = vi.fn(async (_url: string, _options: RequestInit): Promise<Response> => stream.response)
   vi.stubGlobal('fetch', fetch)
-  const editor = mount(ContentEditor, { props: { campaignId: '7', channels, locked: false } })
+  const editor = mount(ContentEditor, { props: { campaignId: '7', channels, locked: false, saved: null } })
   await editor.get('button').trigger('click')
   await settle()
   const sms = () => editor.get<HTMLTextAreaElement>('#sms')
@@ -225,7 +225,7 @@ test('offers the texts for approval only while they are saved and free of proble
   const { editor, stream, fetch, sms } = await startWriting()
   const offered = () => editor.emitted('ready')?.at(-1)?.[0]
   await stream.send(event('text', texts('Sel')))
-  expect(offered()).toBeUndefined()
+  expect(offered()).toBeNull()
   await stream.send(event('done', reviewOf(texts('Selam'))))
   expect(offered()).toEqual(texts('Selam'))
 
@@ -282,6 +282,21 @@ test.each<[string, (opened: Awaited<ReturnType<typeof openWritten>>) => Promise<
   await settle()
   expect(opened.editor.emitted('approvedElsewhere')).toHaveLength(1)
   expect(opened.editor.find('[role="alert"]').exists()).toBe(false)
+})
+
+test('opens saved texts and asks before it replaces them', async () => {
+  const confirm = vi.fn(() => false)
+  vi.stubGlobal('confirm', confirm)
+  const editor = mount(ContentEditor, {
+    props: { campaignId: '7', channels: ['sms'], locked: false, saved: reviewOf(texts('Selam')) },
+  })
+
+  expect(editor.get<HTMLTextAreaElement>('#sms').element.value).toBe('Selam')
+  expect(editor.get('[data-test="sms-preview"]').text()).toBe('Selam Ayşe')
+  expect(editor.emitted('ready')?.at(-1)?.[0]).toEqual(texts('Selam'))
+
+  await editor.get('.actions button').trigger('click')
+  expect(confirm).toHaveBeenCalledOnce()
 })
 
 test('cannot be changed once locked', async () => {

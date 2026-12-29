@@ -87,6 +87,25 @@ func Approve(ctx context.Context, pool *pgxpool.Pool, queue *sending.Queue, id s
 	return nil
 }
 
+// approvedCounts returns the numbers that were approved. Every message of the
+// campaign stands for one address.
+func approvedCounts(ctx context.Context, pool *pgxpool.Pool, id string) (segment.Counts, error) {
+	progress, err := sending.ReadProgress(ctx, pool, id)
+	if err != nil {
+		return segment.Counts{}, err
+	}
+	var counts segment.Counts
+	for _, p := range progress {
+		switch p.Channel {
+		case contact.SMS:
+			counts.SMS = p.Total()
+		case contact.Email:
+			counts.Email = p.Total()
+		}
+	}
+	return counts, nil
+}
+
 func count(recipients []segment.Recipient) segment.Counts {
 	var counts segment.Counts
 	for _, r := range recipients {
