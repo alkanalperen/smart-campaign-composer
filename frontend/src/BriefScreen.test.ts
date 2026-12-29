@@ -3,6 +3,7 @@ import { expect, test, vi } from 'vitest'
 import type { Campaign, Content } from './api'
 import BriefScreen from './BriefScreen.vue'
 import ContentEditor from './ContentEditor.vue'
+import SendingDashboard from './SendingDashboard.vue'
 
 const campaign: Campaign = {
   id: '1',
@@ -23,7 +24,8 @@ const created = (changes: Partial<Campaign> = {}) =>
 async function submitBrief(respond: () => Promise<Response>) {
   const fetch = vi.fn((_url: string, _options: RequestInit) => respond())
   vi.stubGlobal('fetch', fetch)
-  const screen = mount(BriefScreen)
+  // The dashboard has tests of its own. Here it would only send requests.
+  const screen = mount(BriefScreen, { global: { stubs: { SendingDashboard: true } } })
   await screen.get('textarea').setValue('İstanbul’a yaz')
   await screen.get('form').trigger('submit')
   return { screen, fetch }
@@ -154,11 +156,13 @@ test('approves the numbers and texts on the screen and locks them', async () => 
   expect(button().attributes()).toHaveProperty('disabled')
   expect(screen.findComponent(ContentEditor).props('locked')).toBe(true)
   expect(screen.get('form button').attributes()).toHaveProperty('disabled')
+  expect(screen.findComponent(SendingDashboard).exists()).toBe(false)
 
   answer(new Response(null, { status: 204 }))
   await vi.waitFor(() => expect(screen.get('[data-test="approval"]').text()).toContain('onaylandı'))
   expect(screen.find('[data-test="approval"] button').exists()).toBe(false)
   expect(screen.findComponent(ContentEditor).props('locked')).toBe(true)
+  expect(screen.findComponent(SendingDashboard).props('campaignId')).toBe('1')
 
   await screen.get('form button').trigger('click')
   expect(screen.get<HTMLTextAreaElement>('#brief').element.value).toBe('')
@@ -237,6 +241,8 @@ test.each<[string, (opened: Awaited<ReturnType<typeof openReadyCampaign>>) => Pr
   expect(screen.find('[data-test="approval"] button').exists()).toBe(false)
   expect(screen.findComponent(ContentEditor).props('locked')).toBe(true)
   expect(screen.get('form button').text()).toBe('Yeni kampanya')
+  // It is being sent, whoever approved it.
+  expect(screen.findComponent(SendingDashboard).props('campaignId')).toBe('1')
 })
 
 test.each<[string, (screen: VueWrapper) => Promise<void>]>([

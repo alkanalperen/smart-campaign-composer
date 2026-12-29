@@ -12,7 +12,8 @@ An application that turns a marketer's brief into an audience rule and SMS/email
 
 - `backend/`: a single Go module. `cmd/api`, `cmd/worker` and `cmd/mockprovider` are separate processes; shared code lives under `internal/`. `cmd/setup` applies the migrations in `internal/db/migrations` and loads the seed data before the others start.
 - `frontend/`: Vue 3 and TypeScript. nginx serves the interface and forwards API requests to the `api` service.
-- `docker-compose.yml` defines the application, `docker-compose.test.yml` only the `make test` environment.
+- `e2e/`: one browser test with Playwright, from the brief to the finished dashboard.
+- `docker-compose.yml` defines the application, `docker-compose.test.yml` only the `make test` environment. That one reuses the services of the application for the browser test.
 - `.github/workflows/test.yml` runs `make test` on GitHub on every push.
 
 ## Before every commit

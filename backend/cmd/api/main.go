@@ -15,6 +15,7 @@ import (
 	"smartcampaign/internal/health"
 	"smartcampaign/internal/httpserver"
 	"smartcampaign/internal/llm"
+	"smartcampaign/internal/sending"
 )
 
 const addr = ":8080"
@@ -35,10 +36,14 @@ func run(ctx context.Context) error {
 		return err
 	}
 	defer pool.Close()
+	queue, err := sending.NewQueue(pool)
+	if err != nil {
+		return err
+	}
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", health.Handler(pool.Ping))
-	mux.Handle("/api/", api.New(pool, llm.Mock{Delay: 40 * time.Millisecond}))
+	mux.Handle("/api/", api.New(pool, queue, llm.Mock{Delay: 40 * time.Millisecond}, ctx.Done()))
 
 	slog.Info("api listening", "addr", addr)
 	return httpserver.Run(ctx, addr, mux)

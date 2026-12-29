@@ -34,5 +34,45 @@ services:
       context: frontend
       target: test
 
+  # Drives a browser through the application below.
+  e2e-test:
+    build: e2e
+    environment:
+      BASE_URL: http://frontend
+      PROVIDER_URL: http://mock-provider:8080
+    depends_on:
+      frontend:
+        condition: service_started
+      worker:
+        condition: service_started
+
+  # The application itself, as docker-compose.yml defines it. The frontend is the
+  # exception: it publishes no port, because a running application may use it.
+  frontend:
+    build: frontend
+    depends_on:
+      api:
+        condition: service_healthy
+
+  api:
+    extends:
+      file: docker-compose.yml
+      service: api
+
+  worker:
+    extends:
+      file: docker-compose.yml
+      service: worker
+
+  mock-provider:
+    extends:
+      file: docker-compose.yml
+      service: mock-provider
+
+  setup:
+    extends:
+      file: docker-compose.yml
+      service: setup
+
 volumes:
   go-build-cache:

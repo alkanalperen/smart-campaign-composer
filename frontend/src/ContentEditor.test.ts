@@ -1,7 +1,8 @@
-import { flushPromises, mount } from '@vue/test-utils'
+import { mount } from '@vue/test-utils'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import type { Content, Problem, Review } from './api'
 import ContentEditor from './ContentEditor.vue'
+import { event, openStream, settle } from './testStream'
 
 const texts = (sms: string): Content => ({ sms, email_subject: 'Konu', email_body: 'Metin' })
 
@@ -11,38 +12,6 @@ const reviewOf = (content: Content, problems: Problem[] = []): Review => ({
   lengths: { sms: 42, email_subject: 4, email_body: 5 },
   previews: { named: texts('Selam Ayşe'), unnamed: texts('Selam Değerli müşterimiz') },
 })
-
-/** An event stream that the test feeds piece by piece. */
-function openStream() {
-  let controller!: ReadableStreamDefaultController<Uint8Array>
-  const body = new ReadableStream<Uint8Array>({ start: (c) => void (controller = c) })
-  return {
-    response: new Response(body, { headers: { 'Content-Type': 'text/event-stream' } }),
-    async send(text: string) {
-      // Single bytes: neither an event nor a letter may depend on arriving whole.
-      for (const byte of new TextEncoder().encode(text)) controller.enqueue(Uint8Array.of(byte))
-      await settle()
-    },
-    async close() {
-      controller.close()
-      await settle()
-    },
-  }
-}
-
-const event = (name: string, data: unknown) => `event: ${name}\ndata: ${JSON.stringify(data)}\n\n`
-
-// Taken before the tests replace the timers. Reading a stream takes several turns
-// of the real event loop.
-const realSetTimeout = globalThis.setTimeout
-
-async function settle() {
-  for (let i = 0; i < 5; i++) {
-    await vi.advanceTimersByTimeAsync(0)
-    await new Promise((resolve) => realSetTimeout(resolve, 0))
-  }
-  await flushPromises()
-}
 
 beforeEach(() => void vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] }))
 afterEach(() => void vi.useRealTimers())

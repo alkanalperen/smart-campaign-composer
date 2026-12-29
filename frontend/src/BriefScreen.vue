@@ -1,14 +1,14 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
-import { createCampaign, type Campaign, type Channel, type Content, type CreateResult } from './api'
+import { createCampaign, type Campaign, type Content, type CreateResult } from './api'
 import ApprovalPanel, { type ApprovalState } from './ApprovalPanel.vue'
 import ContentEditor from './ContentEditor.vue'
+import { channelNames } from './labels'
 import { describeRule } from './ruleText'
+import SendingDashboard from './SendingDashboard.vue'
 
 const example =
   'Son 30 günde sepetine ürün ekleyip alışveriş yapmayan İstanbul’daki kullanıcılara %30 indirim hatırlatması gönder. Samimi ama kısa olsun.'
-
-const channelNames: Record<Channel, string> = { sms: 'SMS', email: 'E-posta' }
 
 const failures = {
   invalid_brief: 'Brief boş olamaz, en fazla 1000 karakter olabilir ve yalnızca metin içerebilir.',
@@ -147,5 +147,6 @@ function useExample() {
       :content="readyContent"
       @audience-changed="updateCounts"
     />
+    <SendingDashboard v-if="approved" :campaign-id="result.campaign.id" />
   </template>
 </template>

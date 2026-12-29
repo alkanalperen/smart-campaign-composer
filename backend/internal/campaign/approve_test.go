@@ -14,6 +14,7 @@ import (
 	"smartcampaign/internal/db/dbtest"
 	"smartcampaign/internal/llm"
 	"smartcampaign/internal/segment"
+	"smartcampaign/internal/sending"
 )
 
 var (
@@ -47,6 +48,15 @@ func newCampaign(t *testing.T) (pool *pgxpool.Pool, id string) {
 	return pool, created.ID
 }
 
+func newQueue(t *testing.T, pool *pgxpool.Pool) *sending.Queue {
+	t.Helper()
+	queue, err := sending.NewQueue(pool)
+	if err != nil {
+		t.Fatalf("NewQueue: %v", err)
+	}
+	return queue
+}
+
 type message struct {
 	UserID                               int64
 	Channel, Address, Key, Subject, Body string
@@ -78,12 +88,23 @@ func expectDraft(t *testing.T, pool *pgxpool.Pool, id string) {
 	if found := messages(t, pool); len(found) > 0 {
 		t.Errorf("%d messages were written", len(found))
 	}
+	if queued := jobs(t, pool); queued > 0 {
+		t.Errorf("%d messages were queued", queued)
+	}
+}
+
+func jobs(t *testing.T, pool *pgxpool.Pool) (jobs int) {
+	t.Helper()
+	if err := pool.QueryRow(t.Context(), "select count(*) from river_job").Scan(&jobs); err != nil {
+		t.Fatalf("count jobs: %v", err)
+	}
+	return jobs
 }
 
 func TestApproveFreezesAudienceAndText(t *testing.T) {
 	pool, id := newCampaign(t)
 
-	if err := Approve(t.Context(), pool, id, seen); err != nil {
+	if err := Approve(t.Context(), pool, newQueue(t, pool), id, seen); err != nil {
 		t.Fatalf("Approve: %v", err)
 	}
 
@@ -106,7 +127,7 @@ func TestApproveAsksAgainWhenAudienceChanged(t *testing.T) {
 		t.Fatalf("withdraw consent: %v", err)
 	}
 
-	err := Approve(t.Context(), pool, id, seen)
+	err := Approve(t.Context(), pool, newQueue(t, pool), id, seen)
 
 	var changed *AudienceChangedError
 	if !errors.As(err, &changed) {
@@ -117,7 +138,7 @@ func TestApproveAsksAgainWhenAudienceChanged(t *testing.T) {
 	}
 	expectDraft(t, pool, id)
 
-	if err := Approve(t.Context(), pool, id, Approval{changed.Counts, texts}); err != nil {
+	if err := Approve(t.Context(), pool, newQueue(t, pool), id, Approval{changed.Counts, texts}); err != nil {
 		t.Fatalf("Approve with the new number: %v", err)
 	}
 	if got := len(messages(t, pool)); got != 4 {
@@ -132,7 +153,7 @@ func TestApproveUsesOnlySelectedChannels(t *testing.T) {
 	}
 
 	// The screen knows the number for SMS too, although it does not show it.
-	if err := Approve(t.Context(), pool, id, seen); err != nil {
+	if err := Approve(t.Context(), pool, newQueue(t, pool), id, seen); err != nil {
 		t.Fatalf("Approve: %v", err)
 	}
 
@@ -149,7 +170,7 @@ func TestConcurrentApprovalsWriteMessagesOnce(t *testing.T) {
 	const requests = 8
 	results := make(chan error, requests)
 	for range requests {
-		go func() { results <- Approve(t.Context(), pool, id, seen) }()
+		go func() { results <- Approve(t.Context(), pool, newQueue(t, pool), id, seen) }()
 	}
 	for range requests {
 		if err := <-results; err != nil {
@@ -159,6 +180,9 @@ func TestConcurrentApprovalsWriteMessagesOnce(t *testing.T) {
 
 	if got := len(messages(t, pool)); got != 5 {
 		t.Errorf("%d messages were written, want 5", got)
+	}
+	if got := jobs(t, pool); got != 5 {
+		t.Errorf("%d messages were queued, want 5", got)
 	}
 }
 
@@ -177,7 +201,7 @@ func TestApproveRefuses(t *testing.T) {
 			if _, err := pool.Exec(t.Context(), tt.prepare); err != nil {
 				t.Fatalf("prepare: %v", err)
 			}
-			if err := Approve(t.Context(), pool, id, tt.approval); !errors.Is(err, tt.want) {
+			if err := Approve(t.Context(), pool, newQueue(t, pool), id, tt.approval); !errors.Is(err, tt.want) {
 				t.Errorf("Approve returned %v, want %v", err, tt.want)
 			}
 			expectDraft(t, pool, id)
@@ -193,7 +217,7 @@ func TestApproveWritesAllOrNothing(t *testing.T) {
 		t.Fatalf("add constraint: %v", err)
 	}
 
-	if err := Approve(t.Context(), pool, id, seen); err == nil {
+	if err := Approve(t.Context(), pool, newQueue(t, pool), id, seen); err == nil {
 		t.Fatal("Approve succeeded although a message could not be written")
 	}
 	expectDraft(t, pool, id)
@@ -201,7 +225,7 @@ func TestApproveWritesAllOrNothing(t *testing.T) {
 
 func TestApprovedTextIsFinal(t *testing.T) {
 	pool, id := newCampaign(t)
-	if err := Approve(t.Context(), pool, id, seen); err != nil {
+	if err := Approve(t.Context(), pool, newQueue(t, pool), id, seen); err != nil {
 		t.Fatalf("Approve: %v", err)
 	}
 	other := content.Content{SMS: "Başka", EmailSubject: "Başka", EmailBody: "Başka"}
@@ -212,7 +236,7 @@ func TestApprovedTextIsFinal(t *testing.T) {
 	if _, err := WriteContent(t.Context(), pool, unusedModel{t}, id, func(content.Content) {}); !errors.Is(err, ErrApproved) {
 		t.Errorf("WriteContent returned %v, want %v", err, ErrApproved)
 	}
-	if err := Approve(t.Context(), pool, id, Approval{seen.Counts, other}); !errors.Is(err, ErrApproved) {
+	if err := Approve(t.Context(), pool, newQueue(t, pool), id, Approval{seen.Counts, other}); !errors.Is(err, ErrApproved) {
 		t.Errorf("Approve with another text returned %v, want %v", err, ErrApproved)
 	}
 	d, err := loadDraft(t.Context(), pool, id, noLock)

@@ -1,6 +1,4 @@
-// Command worker sends approved messages to the provider. For now it only
-// connects to the database and waits; the queue arrives with step 7 of
-// docs/plan.md.
+// Command worker sends the messages of approved campaigns to the provider.
 package main
 
 import (
@@ -11,6 +9,8 @@ import (
 	"syscall"
 
 	"smartcampaign/internal/db"
+	"smartcampaign/internal/provider"
+	"smartcampaign/internal/sending"
 )
 
 func main() {
@@ -29,8 +29,11 @@ func run(ctx context.Context) error {
 		return err
 	}
 	defer pool.Close()
+	client, err := provider.New(os.Getenv("PROVIDER_URL"))
+	if err != nil {
+		return err
+	}
 
 	slog.Info("worker ready")
-	<-ctx.Done()
-	return nil
+	return sending.Run(ctx, pool, client)
 }

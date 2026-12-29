@@ -206,3 +206,100 @@ textarea[aria-invalid='true'] {
   padding-bottom: 0.75rem;
   border-bottom: 1px solid var(--line);
 }
+
+h3 {
+  margin: 0;
+  font-size: 1rem;
+}
+
+.sending {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 1.5rem 2rem;
+}
+
+.sending > div {
+  flex: 1 1 16rem;
+}
+
+.sent-count {
+  margin: 0.25rem 0 0.5rem;
+  color: var(--muted);
+}
+
+.sent-count strong {
+  color: var(--text);
+  font-size: 1.375rem;
+}
+
+/* The share of each status. The list below names them, so color never stands alone. */
+.split-bar {
+  display: flex;
+  gap: 2px;
+  height: 8px;
+  overflow: hidden;
+  border-radius: 4px;
+}
+
+.split-bar span {
+  flex: 0 1 0;
+  /* A single failed message must not disappear among thousands. */
+  min-width: 4px;
+}
+
+.sent {
+  background: #0aac23;
+}
+
+.skipped {
+  background: #6b7785;
+}
+
+.unknown {
+  background: #fbb315;
+}
+
+.failed {
+  background: #dc3c3d;
+}
+
+.pending {
+  background: var(--line);
+}
+
+.statuses {
+  margin: 0.75rem 0 0;
+}
+
+.statuses > div {
+  display: flex;
+  justify-content: space-between;
+  padding: 0.125rem 0;
+}
+
+.statuses .none {
+  color: var(--muted);
+}
+
+.statuses dd {
+  margin: 0;
+  font-variant-numeric: tabular-nums;
+}
+
+.status-icon {
+  display: inline-block;
+  width: 1.125rem;
+  height: 1.125rem;
+  margin-right: 0.5rem;
+  border-radius: 50%;
+  color: #fff;
+  font-size: 0.75rem;
+  font-weight: 700;
+  line-height: 1.125rem;
+  text-align: center;
+}
+
+.status-icon.unknown,
+.status-icon.pending {
+  color: var(--text);
+}

@@ -86,7 +86,7 @@ export async function writeContent(
 ): Promise<WriteResult> {
   try {
     const response = await fetch(`/api/campaigns/${campaignId}/content`, { method: 'POST', signal })
-    if (!response.headers.get('Content-Type')?.startsWith('text/event-stream')) {
+    if (!isEventStream(response)) {
       const body = await response.json()
       return { kind: 'failed', reason: writeFailure(body.error) }
     }
@@ -165,8 +165,48 @@ export async function approveCampaign(
   return { kind: 'unknown' }
 }
 
-// EventSource can only send GET requests, so the events are read by hand. Our API
-// sends exactly one "event" and one "data" line per event.
+/** What became of a message. "unknown" may have been delivered or not. */
+export type Status = 'pending' | 'sent' | 'skipped' | 'unknown' | 'failed'
+
+/** The number of messages on one channel by their status. */
+export type ChannelProgress = { channel: Channel } & Record<Status, number>
+
+const reconnectDelay = 2000
+
+/**
+ * Yields how far the sending of an approved campaign is, until no message is
+ * waiting. Yields null when the connection is lost, and then connects again.
+ */
+export async function* watchProgress(
+  campaignId: string,
+  signal: AbortSignal,
+): AsyncGenerator<ChannelProgress[] | null> {
+  while (!signal.aborted) {
+    try {
+      const response = await fetch(`/api/campaigns/${campaignId}/progress`, { signal })
+      if (isEventStream(response)) {
+        for await (const { data } of readEvents(response)) {
+          const progress = data as ChannelProgress[]
+          yield progress
+          if (progress.every(({ pending }) => pending === 0)) return
+        }
+      }
+    } catch {
+      // The network failed, or the caller gave up.
+    }
+    if (signal.aborted) return
+    yield null
+    await new Promise((resolve) => setTimeout(resolve, reconnectDelay))
+  }
+}
+
+function isEventStream(response: Response): boolean {
+  return response.headers.get('Content-Type')?.startsWith('text/event-stream') ?? false
+}
+
+// The browser's EventSource can only send GET requests and gives up for good when
+// a proxy answers with an error, so the events are read by hand. Our API sends
+// exactly one "event" and one "data" line per event.
 async function* readEvents(response: Response) {
   if (!response.body) return
   const reader = response.body.pipeThrough(new TextDecoderStream()).getReader()

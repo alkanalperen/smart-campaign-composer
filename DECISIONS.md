@@ -4,7 +4,7 @@ Key technical decisions, why they were made, the alternatives considered, and wh
 
 ## 1. A stable idempotency key against duplicate sends
 
-**Decision:** Each message gets a key built from campaign, user and channel, and the key is written to the database before the provider is called. If the response is lost, the message is retried with the same key. If the attempts run out and the outcome is still uncertain, the message becomes `unknown`, not `failed`. A worker holds a message for 60 seconds; if it crashes, another worker retries with the same key when that time is up. This period is always longer than the request timeout. Phone numbers and email addresses are normalized, so user records that share one are recognized; decision 11 covers them.
+**Decision:** Each message gets a key built from campaign, user and channel, and the key is written to the database before the provider is called. If the response is lost, the message is retried with the same key. If the attempts run out and the outcome is still uncertain, the message becomes `unknown`, not `failed`. A worker holds a message for 60 seconds. If it crashes, the queue finds the message within 30 seconds after that time is up, and after the usual delay before a retry another worker repeats it with the same key. This period is always longer than the request timeout. Phone numbers and email addresses are normalized, so user records that share one are recognized; decision 11 covers them.
 
 **Why:** The provider call stays outside the database transaction. If the provider accepts a message and the connection drops before it can respond, nobody can know whether the message went out. A stable key makes retrying safe.
 
@@ -76,7 +76,7 @@ Key technical decisions, why they were made, the alternatives considered, and wh
 
 ## 7. Consent is checked on every attempt, right before the request
 
-**Decision:** The worker first takes a send slot from the rate limit, then checks consent for the address (decision 11), then sends the request. The check is repeated on every retry. Without consent the message becomes `skipped` and does not go to the provider. `skipped` is final; the message is not sent even if consent is given again. Consent is changed through a single endpoint per user and channel. If consent is withdrawn while the outcome of the first attempt is uncertain, the message is not retried and becomes `unknown`, because the first attempt may have arrived.
+**Decision:** The worker first takes a send slot from the rate limit, then checks consent for the address (decision 11), then sends the request. The check is repeated on every retry. For this reason the HTTP client must not repeat a request by itself, which Go does by default when a request with an idempotency key loses its connection. Without consent the message becomes `skipped` and does not go to the provider. `skipped` is final; the message is not sent even if consent is given again. Consent is changed through a single endpoint per user and channel. If consent is withdrawn while the outcome of the first attempt is uncertain, the message is not retried and becomes `unknown`, because the first attempt may have arrived.
 
 **Why:** Waiting for the rate limit or for `Retry-After` can take seconds. A check made before the wait misses consent that is withdrawn in the meantime.
 
@@ -112,7 +112,7 @@ Key technical decisions, why they were made, the alternatives considered, and wh
 
 ## 10. River is used for the queue
 
-**Decision:** Send jobs run on River, an open source Go queue on top of Postgres. Jobs are enqueued in the approval transaction. The rate limit, the consent check and the message states (`sent`, `failed`, `skipped`, `unknown`) stay in our code and in our own table.
+**Decision:** Send jobs run on River, an open source Go queue on top of Postgres. Jobs are enqueued in the approval transaction, in one queue per channel, so a slow channel does not hold up the other one. The rate limit, the consent check and the message states (`sent`, `failed`, `skipped`, `unknown`) stay in our code and in our own table.
 
 **Why:** What is practical and works comes first. Retries, recovering the work of a crashed worker, and waiting without using up an attempt (`JobSnooze`) come ready-made. If performance requires it, the decision will be reconsidered.
 
@@ -136,7 +136,7 @@ Key technical decisions, why they were made, the alternatives considered, and wh
 
 ## 12. Migrations and seed run once, in a service of their own
 
-**Decision:** The `setup` service applies the SQL migrations with goose, loads the seed data and exits. The API and the workers start only after it has finished successfully. The migrations are embedded in the binary. The seed is written in a single transaction and only into an empty user table. Its users are the same every time; its events are dated relative to the moment of seeding.
+**Decision:** The `setup` service applies the SQL migrations with goose and those that River brings along, loads the seed data and exits. The API and the workers start only after it has finished successfully. The migrations are embedded in the binary. The seed is written in a single transaction and only into an empty user table. Its users are the same every time; its events are dated relative to the moment of seeding.
 
 **Why:** The API and two workers start together. With one service responsible for the schema, they cannot race each other, and none of them runs against a missing table. goose is used as a Go library on top of the existing connection pool.
 
@@ -158,3 +158,27 @@ Key technical decisions, why they were made, the alternatives considered, and wh
 - Check only the recipients of the campaign: more room for text, but the limit then changes with the audience.
 
 **Cost:** One very long name shortens every text. Characters are counted, not SMS segments: a real operator splits a text with Turkish letters such as "ş" after 70 characters and charges for each part.
+
+## 14. The dashboard counts the messages twice a second
+
+**Decision:** An open dashboard holds a stream of server-sent events. Every 500 ms the API counts the messages of the campaign by channel and status and sends all numbers. The stream ends when no message is waiting. If the connection breaks, the screen keeps the last numbers and connects again.
+
+**Why:** The numbers come from the table that the workers write, so there is no second count that could be wrong. Every event is complete, so a lost one does no harm. The texts of a campaign already arrive the same way.
+
+**Alternatives:**
+- Postgres `LISTEN`/`NOTIFY` for every message: no polling, but about 190 events per second would have to be bundled again before they go to the screen.
+- WebSocket: messages in both directions, which nothing here needs.
+
+**Cost:** One query every 500 ms for each open dashboard. With many viewers and large campaigns, the numbers would have to be cached.
+
+## 15. One browser test covers the whole application
+
+**Decision:** `make test` also starts the application as `docker-compose.yml` defines it, with a fresh database, and drives it with Playwright from the brief to the finished dashboard. At the end the test asks the mock provider what it really received. Error paths are tested in the Go and Vue tests, not here.
+
+**Why:** nginx, the streams, the queue and the workers meet only in the running application. One test is enough to show that they work together.
+
+**Alternatives:**
+- More browser tests: closer to what a marketer does, but slow, and a failure does not say where the problem is.
+- Chromium from the Alpine packages: about a third of the download, but Playwright does not support Alpine.
+
+**Cost:** The first `make test` downloads about 1 GB for the image with the browser.

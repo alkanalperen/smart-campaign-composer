@@ -17,7 +17,7 @@ Each step is a small diff with its own test. Once the diff has been read and app
 - [x] 5. Content: the text streams to the screen, is previewed and edited; length and variables are checked.
 - [x] 6. Approval: audience and text freeze in a single transaction; if the number changed, approval is requested again.
 - [x] 6b. CI (bonus in `docs/case.md`): GitHub Actions runs `make test` on every push.
-- [ ] 7. Sending and dashboard: the worker sends to the mock provider and the status is visible live. One browser test goes from the brief to the dashboard.
+- [x] 7. Sending and dashboard: the worker sends to the mock provider and the status is visible live. One browser test goes from the brief to the dashboard.
 
 ## Phase 2 · Real Claude
 

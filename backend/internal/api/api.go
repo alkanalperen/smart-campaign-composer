@@ -8,24 +8,34 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"smartcampaign/internal/campaign"
 	"smartcampaign/internal/content"
 	"smartcampaign/internal/llm"
+	"smartcampaign/internal/sending"
 )
 
-const maxBodyBytes = 64 << 10
+const (
+	maxBodyBytes = 64 << 10
+
+	// progressInterval is how often an open dashboard gets new numbers.
+	progressInterval = 500 * time.Millisecond
+)
 
 type server struct {
-	pool  *pgxpool.Pool
-	model llm.Model
+	pool     *pgxpool.Pool
+	queue    *sending.Queue
+	model    llm.Model
+	stopping <-chan struct{}
 }
 
-// New returns the handler of all paths under /api/.
-func New(pool *pgxpool.Pool, model llm.Model) http.Handler {
-	s := server{pool, model}
+// New returns the handler of all paths under /api/. Closing stopping ends the
+// streams of open dashboards, which would otherwise hold up the shutdown.
+func New(pool *pgxpool.Pool, queue *sending.Queue, model llm.Model, stopping <-chan struct{}) http.Handler {
+	s := server{pool, queue, model, stopping}
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /api/settings", s.settings)
@@ -33,6 +43,7 @@ func New(pool *pgxpool.Pool, model llm.Model) http.Handler {
 	mux.HandleFunc("POST /api/campaigns/{id}/content", s.writeContent)
 	mux.HandleFunc("PUT /api/campaigns/{id}/content", s.saveContent)
 	mux.HandleFunc("POST /api/campaigns/{id}/approval", s.approve)
+	mux.HandleFunc("GET /api/campaigns/{id}/progress", s.progress)
 	return mux
 }
 
@@ -108,7 +119,7 @@ func (s server) approve(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	err := campaign.Approve(r.Context(), s.pool, r.PathValue("id"), approval)
+	err := campaign.Approve(r.Context(), s.pool, s.queue, r.PathValue("id"), approval)
 	var changed *campaign.AudienceChangedError
 	switch {
 	case err == nil:
@@ -121,6 +132,37 @@ func (s server) approve(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+// progress streams how far the sending is, until no message is waiting. If the
+// stream breaks off, the interface opens a new one and gets the current numbers.
+func (s server) progress(w http.ResponseWriter, r *http.Request) {
+	ticker := time.NewTicker(progressInterval)
+	defer ticker.Stop()
+
+	events := eventStream{w: w}
+	for {
+		progress, err := sending.ReadProgress(r.Context(), s.pool, r.PathValue("id"))
+		if err != nil {
+			status, code := explain(err)
+			if !events.started {
+				respondError(w, status, code)
+			}
+			return
+		}
+		events.send("progress", progress)
+		if sending.Finished(progress) {
+			return
+		}
+
+		select {
+		case <-ticker.C:
+		case <-r.Context().Done():
+			return
+		case <-s.stopping:
+			return
+		}
+	}
+}
+
 // explain returns the status and the code for an error, and logs the errors that
 // are not the caller's fault.
 func explain(err error) (status int, code string) {
@@ -130,7 +172,7 @@ func explain(err error) (status int, code string) {
 		return http.StatusServiceUnavailable, "cancelled"
 	case errors.Is(err, campaign.ErrInvalidBrief):
 		return http.StatusBadRequest, "invalid_brief"
-	case errors.Is(err, campaign.ErrNotFound):
+	case errors.Is(err, campaign.ErrNotFound), errors.Is(err, sending.ErrNotFound):
 		return http.StatusNotFound, "not_found"
 	case errors.Is(err, campaign.ErrApproved):
 		return http.StatusConflict, "already_approved"

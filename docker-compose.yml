@@ -46,8 +46,13 @@ services:
     command: worker
     deploy:
       replicas: 2
-    environment: *backend-environment
-    depends_on: *needs-database
+    environment:
+      <<: *backend-environment
+      PROVIDER_URL: http://mock-provider:8080
+    depends_on:
+      <<: *needs-database
+      mock-provider:
+        condition: service_healthy
 
   mock-provider:
     build: backend

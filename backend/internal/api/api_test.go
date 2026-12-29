@@ -1,22 +1,26 @@
 package api
 
 import (
+	"bufio"
 	"context"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"errors"
 	"fmt"
+	"io"
 	"iter"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"smartcampaign/internal/campaign"
 	"smartcampaign/internal/db/dbtest"
 	"smartcampaign/internal/llm"
+	"smartcampaign/internal/sending"
 )
 
 // fakeModel answers every brief with the same text or error.
@@ -131,7 +135,7 @@ func TestSettingsReportMockLLM(t *testing.T) {
 		`{"mock_llm":false}`: fakeModel{},
 	} {
 		response := httptest.NewRecorder()
-		New(nil, model).ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/api/settings", nil))
+		New(nil, nil, model, nil).ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/api/settings", nil))
 		if got := response.Body.String(); got != want {
 			t.Errorf("settings = %s, want %s", got, want)
 		}
@@ -278,6 +282,117 @@ func TestApprove(t *testing.T) {
 	}
 }
 
+func TestProgressStreamsUntilNothingIsWaiting(t *testing.T) {
+	pool := dbtest.New(t)
+	id := insertPendingMessage(t, pool)
+	stream := openProgress(t, pool, id, nil)
+	if got := stream.Header.Get("Content-Type"); got != "text/event-stream" {
+		t.Errorf("content type = %q", got)
+	}
+	events := bufio.NewReader(stream.Body)
+
+	const (
+		waiting = `[{"channel":"sms","pending":1,"sent":0,"skipped":0,"unknown":0,"failed":0}]`
+		sent    = `[{"channel":"sms","pending":0,"sent":1,"skipped":0,"unknown":0,"failed":0}]`
+	)
+	if got := readEvent(t, events); got != "event: progress\ndata: "+waiting+"\n\n" {
+		t.Errorf("first event = %q", got)
+	}
+	if _, err := pool.Exec(t.Context(), "update messages set status = 'sent'"); err != nil {
+		t.Fatalf("finish message: %v", err)
+	}
+
+	// Events from before the update may still be on their way.
+	last := ""
+	for {
+		event := readEvent(t, events)
+		if event == "" {
+			break
+		}
+		last = event
+	}
+	if last != "event: progress\ndata: "+sent+"\n\n" {
+		t.Errorf("last event = %q", last)
+	}
+}
+
+// An open dashboard would otherwise hold up the shutdown of the API.
+func TestProgressEndsWhenServerStops(t *testing.T) {
+	pool := dbtest.New(t)
+	stopping := make(chan struct{})
+	stream := openProgress(t, pool, insertPendingMessage(t, pool), stopping)
+	events := bufio.NewReader(stream.Body)
+	readEvent(t, events)
+
+	close(stopping)
+
+	for readEvent(t, events) != "" {
+	}
+}
+
+func TestProgressOfUnknownCampaign(t *testing.T) {
+	pool := dbtest.New(t)
+	draft := insertCampaign(t, pool)
+	for _, id := range []string{draft, unknownID, "1"} {
+		response := call(t, pool, nil, http.MethodGet, "/api/campaigns/"+id+"/progress", "")
+		if response.Code != http.StatusNotFound || response.Body.String() != `{"error":"not_found"}` {
+			t.Errorf("%s: code = %d, body = %s", id, response.Code, response.Body)
+		}
+	}
+}
+
+func insertPendingMessage(t *testing.T, pool *pgxpool.Pool) (campaignID string) {
+	t.Helper()
+	campaignID = insertCampaign(t, pool)
+	_, err := pool.Exec(t.Context(), "insert into users values (1, '', 'Van')")
+	if err == nil {
+		_, err = pool.Exec(t.Context(), `insert into messages (campaign_id, user_id, channel, address, idempotency_key, subject, body)
+			values ($1, 1, 'sms', '+905000000001', 'key', '', 'Selam')`, campaignID)
+	}
+	if err != nil {
+		t.Fatalf("insert message: %v", err)
+	}
+	return campaignID
+}
+
+// openProgress requests the progress over a real connection. If the server never
+// ends the stream, reading from it fails after a while.
+func openProgress(t *testing.T, pool *pgxpool.Pool, id string, stopping <-chan struct{}) *http.Response {
+	t.Helper()
+	server := httptest.NewServer(New(pool, nil, nil, stopping))
+	t.Cleanup(server.Close)
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	t.Cleanup(cancel)
+	request, err := http.NewRequestWithContext(ctx, http.MethodGet, server.URL+"/api/campaigns/"+id+"/progress", nil)
+	if err != nil {
+		t.Fatalf("create request: %v", err)
+	}
+	response, err := server.Client().Do(request)
+	if err != nil {
+		t.Fatalf("open progress: %v", err)
+	}
+	t.Cleanup(func() { response.Body.Close() })
+	return response
+}
+
+// readEvent returns the next event, or nothing at the end of the stream.
+func readEvent(t *testing.T, events *bufio.Reader) (event string) {
+	t.Helper()
+	for {
+		line, err := events.ReadString('\n')
+		if err == io.EOF && event == "" && line == "" {
+			return ""
+		}
+		if err != nil {
+			t.Fatalf("read event: %v", err)
+		}
+		event += line
+		if line == "\n" {
+			return event
+		}
+	}
+}
+
 // sameJSON ignores the order of keys.
 func sameJSON(a, b string) bool {
 	x, y := jsontext.Value(a), jsontext.Value(b)
@@ -341,6 +456,10 @@ func call(t *testing.T, pool *pgxpool.Pool, model llm.Model, method, path, body 
 	t.Helper()
 	response := httptest.NewRecorder()
 	request := httptest.NewRequestWithContext(t.Context(), method, path, strings.NewReader(body))
-	New(pool, model).ServeHTTP(response, request)
+	queue, err := sending.NewQueue(pool)
+	if err != nil {
+		t.Fatalf("NewQueue: %v", err)
+	}
+	New(pool, queue, model, nil).ServeHTTP(response, request)
 	return response
 }
