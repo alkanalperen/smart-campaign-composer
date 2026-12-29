@@ -24,6 +24,8 @@ type Mock struct {
 	Delay time.Duration
 }
 
+const smallNumbers = "bir|iki|uc|dort|bes|alti|yedi|sekiz|dokuz|on"
+
 // The patterns below run on folded text: lowercase, without Turkish letters.
 var (
 	periodPattern   = regexp.MustCompile(`\b(\w+) (gun|hafta|ay)(?:de|da|dir|dur|luk|lik)?\b`)
@@ -47,7 +49,7 @@ var (
 		{regexp.MustCompile(`\byas(?:in|lar|li|ustu|alti|\b)`), "Yaş koşulu"},
 		{regexp.MustCompile(`\b(?:yasamayan|oturmayan|bulunmayan|olmayan)`), "“Olmayan” veya “yaşamayan” koşulu"},
 		{regexp.MustCompile(`\bhic\b`), "Süresi olmayan “hiç” koşulu"},
-		{regexp.MustCompile(`\ben az \d+`), "Adet koşulu"},
+		{regexp.MustCompile(`\ben (?:az|fazla) (?:\d|(?:` + smallNumbers + `)\b)|\b(?:kez|kere|defa)\b|\w[dt][ae]n fazla\b`), "Adet koşulu"},
 		{regexp.MustCompile(`\b(?:yarin|haftaya|saat)`), "İleri tarihli gönderim veya saat koşulu"},
 		{regexp.MustCompile(`\bwhatsapp`), "WhatsApp kanalı"},
 		{regexp.MustCompile(`\bpush\b`), "Push bildirimi kanalı"},

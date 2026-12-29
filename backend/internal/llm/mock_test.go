@@ -25,6 +25,8 @@ func TestMockReadsBrief(t *testing.T) {
 			`[{"field":"city","operator":"in","value":["Ankara"]},{"field":"purchase","operator":"not_in_last_days","value":30}]` + both},
 		{"Son 7 günde sepetine ürün ekleyen ama son bir ayda alışveriş yapmayanlara yaz",
 			`[{"field":"cart_add","operator":"in_last_days","value":7},{"field":"purchase","operator":"not_in_last_days","value":30}]` + both},
+		{"İzmir'dekilere en az yüzde 20 indirim duyur", `[{"field":"city","operator":"in","value":["İzmir"]}]` + both},
+		{"İzmir'dekilere en az %20 indirim duyur", `[{"field":"city","operator":"in","value":["İzmir"]}]` + both},
 		{"Tüm kullanıcılara bayram mesajı gönder", `all` + both},
 	}
 	for _, tt := range tests {
@@ -75,6 +77,11 @@ func TestMockReportsWhatDoesNotFit(t *testing.T) {
 		"İstanbul'da yaşamayan kullanıcılara yaz":                                   "“Olmayan” veya “yaşamayan” koşulu",
 		"İstanbul'daki kullanıcılara yaz, indirimli ürünler hariç":                  "“Dışında” veya “hariç” koşulu",
 		"İstanbul'dakilere yaz ama Ankara hariç":                                    "“Dışında” veya “hariç” koşulu",
+		"Son 30 günde en az üç kez alışveriş yapanlara yaz":                         "Adet koşulu",
+		"Son 30 günde iki kere sipariş verenlere yaz":                               "Adet koşulu",
+		"Son 30 günde en az üç sipariş verenlere yaz":                               "Adet koşulu",
+		"Son 30 günde üç kereden fazla alışveriş yapanlara yaz":                     "Adet koşulu",
+		"Son 30 günde birden fazla sipariş verenlere yaz":                           "Adet koşulu",
 		"Samimi bir kampanya yap":                                                   "Brief’te tanınan bir kitle koşulu yok",
 	}
 	for brief, want := range tests {
