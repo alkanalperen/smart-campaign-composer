@@ -360,6 +360,16 @@ func TestReadingSchemaFitsValidation(t *testing.T) {
 	}
 }
 
+// Saved answers are only scored if this value has not changed.
+func TestReadingPromptStaysTheSame(t *testing.T) {
+	first := ReadingPrompt()
+	for range 20 {
+		if got := ReadingPrompt(); got != first {
+			t.Fatalf("ReadingPrompt = %s and %s", first, got)
+		}
+	}
+}
+
 func TestContentSchemaAsksOnlyForSelectedChannels(t *testing.T) {
 	tests := map[string][]contact.Channel{
 		`{"sms": {"type": "string"}}`: {contact.SMS},

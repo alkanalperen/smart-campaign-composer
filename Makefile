@@ -1,6 +1,6 @@
 TEST_COMPOSE := docker compose -f docker-compose.test.yml
 
-.PHONY: up down test
+.PHONY: up down test eval score
 
 up:
 	docker compose up --build
@@ -21,3 +21,22 @@ test:
 	$(TEST_COMPOSE) run --rm e2e-test || { failed=1; $(TEST_COMPOSE) logs setup api worker mock-provider; }; \
 	$(TEST_COMPOSE) down; \
 	exit $$failed
+
+# Lets the real Claude read 30 sample briefs and scores its answers. Needs an API
+# key in .env and costs about 0.40 dollars.
+eval:
+	$(TEST_COMPOSE) build eval
+	$(TEST_COMPOSE) run --rm -T --no-deps eval ask > docs/eval/answers.new
+	$(MAKE) score ANSWERS=docs/eval/answers.new
+	mv docs/eval/answers.new docs/eval/answers.jsonl
+
+# Scores the saved answers again, for example after an expected answer was
+# corrected. It asks nobody and costs nothing.
+ANSWERS := docs/eval/answers.jsonl
+score:
+	$(TEST_COMPOSE) down
+	$(TEST_COMPOSE) build eval setup
+	$(TEST_COMPOSE) run --rm -T eval score < $(ANSWERS) > docs/eval/report.new
+	mv docs/eval/report.new docs/eval/report.md
+	$(TEST_COMPOSE) down
+	@cat docs/eval/report.md

@@ -52,15 +52,16 @@ Key technical decisions, why they were made, the alternatives considered, and wh
 
 ## 5. Accuracy is measured with the real Claude; tests run without a key
 
-**Decision:** There are two separate layers. `make test` needs no API key; it tests validation and rejection paths with recorded Claude responses. `make eval` sends sample briefs to the real Claude, compares the result with the expected one, and its output goes into the repository as evidence. Once the reliability work is done, the prompt is improved against this measurement for the remaining time; after every 5 rounds, score and cost are reviewed to decide whether to continue. Rules are compared by the people they select in the seed data, not as text. The 30 sample briefs are split randomly: 20 are used to improve the prompt, 10 are held out. The reported score is the score on the 10 held-out briefs; using the same briefs for both improving and measuring inflates the score.
+**Decision:** There are two separate layers. `make test` needs no API key; it tests validation and rejection paths with recorded Claude responses. `make eval` sends sample briefs to the real Claude, compares the result with the expected one, and its output goes into the repository as evidence. Once the reliability work is done, the prompt is improved against this measurement for the remaining time; after every 5 rounds, score and cost are reviewed to decide whether to continue. A rule is right if it has the expected conditions, in any order. The people whom it selects in the seed data show how bad a mistake is; they cannot decide alone, because the seed data has users in only 12 cities and no purchase older than 180 days. If a brief has to stop, Claude has to name every request that does not fit, and nothing else. The 30 sample briefs are split randomly: 20 are used to improve the prompt, 10 are held out. The reported score is the score on the 10 held-out briefs; using the same briefs for both improving and measuring inflates the score. Their mistakes are counted but not shown. The expected rules were written before Claude saw the briefs. The one exception is the example of the case, which is therefore not held out. The check of what a stop has to name was made stricter after the first run. Claude's answers are saved, so `make score` can score them again for free, for example after an expected answer was corrected. It refuses answers that belong to an older prompt.
 
 **Why:** A real LLM should be used, measured and tuned. We write the mock LLM's answers ourselves; a measurement against it always passes and says nothing about Claude's accuracy.
 
 **Alternatives:**
 - Write the eval but do not run it: free, but accuracy stays unproven.
 - Measure only with the mock LLM: fast, but does not measure accuracy.
+- An eval framework such as promptfoo: brings a viewer and ready-made checks, but needs Node, and the comparison of the rules would still be our own code.
 
-**Cost:** Every measurement round needs an API key and costs money. Model output varies, so the score can move from round to round.
+**Cost:** Every measurement round needs an API key and costs money. Model output varies, so the score can move from round to round. Ten held-out briefs are few: each is worth 10 points, and a perfect score is no proof of perfect accuracy. The prompt, the briefs and the expected answers come from the same hand, so a real marketer will write briefs that none of them foresaw. The texts are not measured yet, only the rule.
 
 ## 6. Claude is called twice, each time for JSON
 

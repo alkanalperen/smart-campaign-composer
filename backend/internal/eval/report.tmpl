@@ -1,0 +1,27 @@
+# How well Claude reads briefs
+
+Written by `make eval`, do not edit. The sample briefs with the expected answers are in `backend/internal/eval/briefs.json`, the answers of Claude in `answers.jsonl` next to this file.
+
+| Briefs | Read correctly | Would reach people whom the brief does not mean |
+|---|---|---|
+| Held out: **the score** | **{{.HeldOut.Right}} of {{.HeldOut.Total}}** | {{.HeldOut.TooMany}} |
+| For improving the prompt | {{.Open.Right}} of {{.Open.Total}} | {{.Open.TooMany}} |
+
+A brief is read correctly if the rule has the expected conditions. If something in the brief does not fit, the campaign has to stop and name every such request, and nothing else.
+
+{{with index .Answers 0 -}}
+Model `{{.Model}}`, asked on {{.AskedAt.Format "2 January 2006"}}.
+{{- end}} {{len .Answers}} calls took {{.Tokens.Input}} input and {{.Tokens.Output}} output tokens, about {{.Dollars}} dollars.
+
+## Mistakes
+
+Only those in the briefs for improving the prompt. The mistakes in the held-out briefs are counted but not shown: whoever fits the prompt to them makes the score worthless.
+{{range .Mistakes}}
+- {{printf "%q" .Answer.Brief}}
+  - Problem: {{.Reason}}.
+{{- if .Answer.Answer}}
+  - Answer: `{{printf "%s" .Answer.Answer}}`
+{{- end}}
+{{- else}}
+None.
+{{- end}}

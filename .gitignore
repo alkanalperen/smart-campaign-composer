@@ -2,3 +2,5 @@
 .env
 node_modules/
 dist/
+# Left behind by a `make eval` that failed.
+docs/eval/*.new

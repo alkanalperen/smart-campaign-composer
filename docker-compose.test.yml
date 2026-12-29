@@ -1,5 +1,5 @@
-# Environment of `make test`. It has its own project name and database, so tests
-# never touch the data of a running application.
+# Environment of `make test` and `make eval`. It has its own project name and
+# database, so neither touches the data of a running application.
 name: smart-campaign-composer-test
 
 services:
@@ -76,6 +76,19 @@ services:
     extends:
       file: docker-compose.yml
       service: setup
+
+  # Used by `make eval` and `make score`. The profile keeps it out of `make test`,
+  # because it calls the real Claude.
+  eval:
+    profiles: [eval]
+    build: backend
+    entrypoint: eval
+    environment:
+      DATABASE_URL: postgres://campaign:campaign@postgres:5432/campaign
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+    depends_on:
+      setup:
+        condition: service_completed_successfully
 
 volumes:
   go-build-cache:

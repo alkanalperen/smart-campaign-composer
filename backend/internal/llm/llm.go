@@ -48,14 +48,15 @@ func ReadBrief(ctx context.Context, model Model, brief string) (Reading, error) 
 	if err != nil {
 		return Reading{}, fmt.Errorf("ask the model to read the brief: %w", err)
 	}
-	reading, err := parseReading(answer)
+	reading, err := ParseReading(answer)
 	if err != nil {
 		return Reading{}, fmt.Errorf("check the model's reading of the brief: %w", err)
 	}
 	return reading, nil
 }
 
-func parseReading(answer []byte) (Reading, error) {
+// ParseReading validates the answer of a model to a brief.
+func ParseReading(answer []byte) (Reading, error) {
 	var raw struct {
 		Rule        jsontext.Value    `json:"rule"`
 		Channels    []contact.Channel `json:"channels"`

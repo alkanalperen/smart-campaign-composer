@@ -1,8 +1,11 @@
 package llm
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
+	"fmt"
 	"slices"
 	"strings"
 
@@ -82,6 +85,18 @@ var readingSchema = schema(`{
 	"required": ["unsupported", "rule", "channels"],
 	"additionalProperties": false
 }`)
+
+// ReadingPrompt identifies what Claude is asked when it reads a brief: the model,
+// how thoroughly it thinks, the instructions and the schema. A score is only valid
+// for the prompt that it was measured with.
+func ReadingPrompt() string {
+	schema, err := json.Marshal(readingSchema, json.Deterministic(true))
+	if err != nil {
+		panic(err) // The schema is a constant of this file.
+	}
+	sum := sha256.Sum256(fmt.Appendf(nil, "%s\n%s\n%s\n%s", claudeModel, claudeEffort, readingInstructions, schema))
+	return hex.EncodeToString(sum[:6])
+}
 
 func cityNames() string {
 	names, err := json.Marshal(segment.Cities)

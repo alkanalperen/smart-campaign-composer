@@ -23,7 +23,8 @@ Each step is a small diff with its own test. Once the diff has been read and app
 
 **28 December**
 - [x] 8. Claude client: two calls and their error paths. Without a key, the mock LLM runs. `.env.example` shows the key setting.
-- [ ] 9. `make eval`: 30 briefs, first score.
+- [x] 9. `make eval`: 30 briefs, first score.
+- [ ] 9b. `make eval` measures the texts too, as `docs/case.md` asks. So far it measures only the rule.
 
 ## Phase 3 · Reliability, test first
 

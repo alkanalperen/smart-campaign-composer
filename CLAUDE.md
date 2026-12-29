@@ -7,13 +7,15 @@ An application that turns a marketer's brief into an audience rule and SMS/email
 - `make up`: builds and starts all services. The interface is at http://localhost:8080.
 - `make down`: stops the services. Database data is kept.
 - `make test`: runs all tests in Docker. The machine needs neither Go nor Node.
+- `make eval`: lets the real Claude read 30 sample briefs and writes the score to `docs/eval/report.md`. Needs an API key in `.env` and costs about 0.40 dollars, so ask the developer first.
+- `make score`: scores the saved answers of Claude again. Free, and needs no key.
 
 ## Structure
 
-- `backend/`: a single Go module. `cmd/api`, `cmd/worker` and `cmd/mockprovider` are separate processes; shared code lives under `internal/`. `cmd/setup` applies the migrations in `internal/db/migrations` and loads the seed data before the others start.
+- `backend/`: a single Go module. `cmd/api`, `cmd/worker` and `cmd/mockprovider` are separate processes; shared code lives under `internal/`. `cmd/setup` applies the migrations in `internal/db/migrations` and loads the seed data before the others start. `cmd/eval` measures how well Claude reads briefs; the sample briefs are in `internal/eval/briefs.json`.
 - `frontend/`: Vue 3 and TypeScript. nginx serves the interface and forwards API requests to the `api` service.
 - `e2e/`: one browser test with Playwright, from the brief to the finished dashboard.
-- `docker-compose.yml` defines the application, `docker-compose.test.yml` only the `make test` environment. That one reuses the services of the application for the browser test.
+- `docker-compose.yml` defines the application, `docker-compose.test.yml` only the environment of `make test` and `make eval`. That one reuses the services of the application for the browser test.
 - `.github/workflows/test.yml` runs `make test` on GitHub on every push.
 
 ## Before every commit
