@@ -48,7 +48,7 @@
   {"brief": "Ankara'daki yeni mağazamızın açılışını tüm müşterilerimize duyur. Açılış 10 Ocak'ta.",
    "held_out": false,
    "want": {"unsupported": [], "channels": ["sms", "email"], "rule": {"all_users": true}},
-   "texts": {"say": ["ankara", "mağaza", "10 ocak"]}},
+   "texts": {"say": ["ankara", "mağaza", "10 ocak"], "avoid": ["(bugüne|şimdiye|bu zamana) (kadar|dek)|ilk (fiziksel )?mağaza"]}},
 
   {"brief": "Son üç ayda alışveriş yapan Bursa, Kocaeli ve Eskişehirli müşterilere %15 indirim. E-posta olsun, konu satırı dikkat çeksin.",
    "held_out": true,
@@ -81,7 +81,13 @@
    "want": {"unsupported": [], "channels": ["sms"], "rule": {"conditions": [
      {"field": "city", "operator": "in", "value": ["Antalya"]},
      {"field": "purchase", "operator": "in_last_days", "value": 14}]}},
-   "texts": {"say": ["thank", "free", "return"]}},
+   "texts": {"say": ["teşekkür", "ücretsiz|bedava", "iade"]}},
+
+  {"brief": "Antalya'daki müşterilere yaz indirimini İngilizce bir SMS ile duyur.",
+   "held_out": false,
+   "want": {"unsupported": [], "channels": ["sms"], "rule": {"conditions": [
+     {"field": "city", "operator": "in", "value": ["Antalya"]}]}},
+   "texts": {"say": ["summer", "sale|discount|deal"], "avoid": ["indirim", "first_name"]}},
 
   {"brief": "Merhaba ekip, yönetimle konuştuk, stok eritmemiz lazım. Depoda çok mont kaldı, o yüzden montlarda %40'a varan indirim yapıyoruz, stoklarla sınırlı. Trabzon, Konya ve Eskişehir'deki müşterilerimize duyuralım. Dili sıcak olsun, fazla uzatmayalım.",
    "held_out": false,

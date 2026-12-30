@@ -27,7 +27,7 @@ func TestScoreOfExpectedAnswers(t *testing.T) {
 	if err := run(t.Context(), []string{"score"}, strings.NewReader(answers), &report); err != nil {
 		t.Fatalf("run: %v", err)
 	}
-	for _, want := range []string{"**10 of 10**", "20 of 20", "None.", "**0 of 4**", "0 of 12"} {
+	for _, want := range []string{"**10 of 10**", "21 of 21", "None.", "**0 of 4**", "0 of 13"} {
 		if !strings.Contains(report.String(), want) {
 			t.Errorf("the report does not contain %q:\n%s", want, report.String())
 		}
@@ -45,7 +45,7 @@ func TestAskGetsTheAnswersSoFar(t *testing.T) {
 	if err := run(ctx, []string{"ask"}, strings.NewReader(answers), &out); err != nil {
 		t.Errorf("run: %v", err)
 	}
-	if got, want := strings.Count(out.String(), "\n"), strings.Count(answers, "\n"); got != want || want != 46 {
+	if got, want := strings.Count(out.String(), "\n"), strings.Count(answers, "\n"); got != want || want != 48 {
 		t.Errorf("%d answers came back, want %d", got, want)
 	}
 }

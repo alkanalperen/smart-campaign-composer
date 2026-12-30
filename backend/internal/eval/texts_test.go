@@ -42,14 +42,17 @@ func TestSamplesExpectOnlyWhatTheBriefSays(t *testing.T) {
 				t.Errorf("%q: %v", sample.Brief, err)
 			}
 		}
+		if strings.HasPrefix(sample.Brief, "Send an SMS") || strings.Contains(sample.Brief, "İngilizce") {
+			continue // The texts are in another language than the brief.
+		}
 		for _, pattern := range sample.Texts.Say {
 			if !regexp.MustCompile(lower(pattern)).MatchString(lower(sample.Brief)) {
 				t.Errorf("%q does not say %q", sample.Brief, pattern)
 			}
 		}
 	}
-	if withTexts != 16 {
-		t.Errorf("%d samples have texts, want 16", withTexts)
+	if withTexts != 17 {
+		t.Errorf("%d samples have texts, want 17", withTexts)
 	}
 
 	// The lengths are checked without the database, as if this were always true.
@@ -131,7 +134,8 @@ func TestGoodTextsMeetTheExpectations(t *testing.T) {
 		"Bir yıldır bizden":                    "{{first_name}}, büyük indirim başladı! Yıldırım hızıyla tükenmeden göz at.",
 		"Son 45 günde sepetine":                "{{first_name}}, yeni koleksiyonumuz geldi. İlk görenlerden ol!",
 		"Ege'nin incisi":                       "Yaz indirimi başladı {{first_name}}! Güneşli günlere hazırlan.",
-		"Send an SMS to customers":             "Thank you for your order, {{first_name}}! If something does not fit, returns are free.",
+		"Send an SMS to customers":             "Alışverişin için teşekkürler {{first_name}}! İçine sinmeyen ürünü ücretsiz iade edebilirsin.",
+		"Antalya'daki müşterilere yaz":         "Our summer sale has started. Feel free to have a look!",
 		"Merhaba ekip, yönetimle":              "Hava soğuk, fiyatlar sıcak {{first_name}}! Montlarda %40'a varan indirim, stoklarla sınırlı.",
 		"Son 10 günde alışveriş yapanlardan":   "{{first_name}}, siparişinden memnun değil misin? İade süren dolmadan bize haber ver.",
 		"Son 60 günde alışveriş yapan herkese": "{{first_name}}, anketimizi üç gün içinde doldur, hediye çekini kap!",
@@ -150,6 +154,9 @@ func TestBadTextsDoNotMeetTheExpectations(t *testing.T) {
 		"Son 90 günde alışveriş yapan ama":     "Seni özledik! HOSGELDIN koduyla geri dön.",
 		"Son 60 günde alışveriş yapan herkese": "Aşağıdaki linke tıkla, anketi 3 gün içinde doldur, hediye çeki kazan.",
 		"Geçtiğimiz 7 gün içinde":              "Geçen hafta sepetine eklediklerin duruyor.",
+		"Ankara'daki yeni mağazamızın":         "Artık yalnızca internette değiliz: Ankara'daki ilk mağazamız 10 Ocak'ta açılıyor!",
+		"Send an SMS to customers":             "Thank you {{first_name}}! İade ücretsiz.",
+		"Antalya'daki müşterilere yaz":         "Hi {{first_name}}, our summer sale has started!",
 		"Bir yıldır bizden":                    "Hâlâ bizden bir şey almamışsın, büyük indirim başladı!",
 	}
 	forEachSample(t, bad, func(t *testing.T, channels string, mistakes []string) {

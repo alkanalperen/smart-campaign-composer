@@ -22,7 +22,7 @@ test:
 	$(TEST_COMPOSE) down; \
 	exit $$failed
 
-# Lets the real Claude read 30 sample briefs and write texts for the 16 that fit, and
+# Lets the real Claude read the sample briefs and write texts for those that fit, and
 # scores the answers. Needs an API key in .env. Claude is asked only for answers that
 # are missing or belong to an older prompt; all of them cost about 0.60 dollars. If a
 # question gets no answer, the answers to the others are kept.

@@ -81,7 +81,18 @@ func checkText(name, text string, sample Sample, want llm.Reading) (mistakes []s
 	add := func(format string, values ...any) {
 		mistakes = append(mistakes, name+" "+fmt.Sprintf(format, values...))
 	}
-	text, brief := lower(strings.ReplaceAll(text, firstName, "")), lower(sample.Brief)
+	text, brief := lower(text), lower(sample.Brief)
+	for _, pattern := range sample.Texts.Avoid {
+		unwanted, err := regexp.Compile(lower(pattern))
+		if err != nil {
+			return nil, err
+		}
+		if found := unwanted.FindString(text); found != "" {
+			add("says %q", found)
+		}
+	}
+	// Neither of these says anything about the offer.
+	text = strings.NewReplacer(firstName, "", "feel free", "").Replace(text)
 
 	for _, pattern := range sample.Texts.Say {
 		expected, err := regexp.Compile(lower(pattern))
@@ -90,15 +101,6 @@ func checkText(name, text string, sample Sample, want llm.Reading) (mistakes []s
 		}
 		if !expected.MatchString(text) {
 			add(`does not say "%s"`, pattern)
-		}
-	}
-	for _, pattern := range sample.Texts.Avoid {
-		unwanted, err := regexp.Compile(lower(pattern))
-		if err != nil {
-			return nil, err
-		}
-		if found := unwanted.FindString(text); found != "" {
-			add("says %q", found)
 		}
 	}
 

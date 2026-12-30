@@ -88,8 +88,8 @@ func TestSamplesMeasureEveryCondition(t *testing.T) {
 			}
 		}
 	}
-	if len(samples) != 30 || heldOut != 10 {
-		t.Errorf("%d samples, %d of them held out, want 30 and 10", len(samples), heldOut)
+	if len(samples) != 31 || heldOut != 10 {
+		t.Errorf("%d samples, %d of them held out, want 31 and 10", len(samples), heldOut)
 	}
 }
 

@@ -5,13 +5,13 @@ Written by `make eval`, do not edit. The sample briefs and what is expected of C
 | Briefs | Read correctly | Would reach people whom the brief does not mean | Texts without a mistake |
 |---|---|---|---|
 | Held out: **the score** | **9 of 10** | 0 | **4 of 4** |
-| For improving the prompts | 20 of 20 | 0 | 11 of 12 |
+| For improving the prompts | 21 of 21 | 0 | 13 of 13 |
 
 A brief is read correctly if the rule has the expected conditions. If something in the brief does not fit, the campaign has to stop and name every such request, and nothing else.
 
-Texts are written for the briefs that fit. They are without a mistake if they pass the checks of the backend and say what the brief offers. They must not contain a number, a link or a promise that the brief does not have, markup, an internal detail of the brief, a hint how the readers were selected, or the name of the reader twice. This check does not find every invented statement and cannot say how a text sounds, so a person has to read them: they are below. The backend sent 0 of 16 first tries back.
+Texts are written for the briefs that fit. They are without a mistake if they pass the checks of the backend and say what the brief offers. They must not contain a number, a link or a promise that the brief does not have, markup, an internal detail of the brief, a hint how the readers were selected, or the name of the reader twice. This check does not find every invented statement and cannot say how a text sounds, so a person has to read them: they are below. The backend sent 0 of 17 first tries back.
 
-Model `claude-opus-5-6`, asked between 29 December 2026 and 30 December 2026. 46 calls took 88031 input and 8451 output tokens, about 0.52 dollars.
+Model `claude-opus-5-6`, asked between 29 December 2026 and 30 December 2026. 48 calls took 92723 input and 7922 output tokens, about 0.53 dollars.
 
 ## Mistakes in rules
 
@@ -26,23 +26,21 @@ None.
 SMS:
 
 ```text
-Merhaba {{first_name}}, sepetindeki ürünler seni bekliyor! %30 indirim fırsatını hatırlatalım dedik. Sepetine göz atmaya ne dersin?
+Merhaba {{first_name}}, sepetindeki ürünler seni bekliyor! %30 indirim fırsatını hatırlatalım dedik. Online mağazamıza bekleriz.
 ```
 
 Email:
 
 ```text
-Sepetindeki ürünler için %30 indirim hatırlatması
+Sepetindeki ürünler için %30 indirimi unutma
 
 Merhaba {{first_name}},
 
-Sepetine eklediğin ürünler hâlâ seni bekliyor. Küçük bir hatırlatma yapalım istedik: %30 indirim fırsatın var!
+Sepetine eklediğin ürünler hâlâ seni bekliyor. Küçük bir hatırlatma yapalım dedik: %30 indirim fırsatın var!
 
-Beğendiklerine yeniden göz atmak için güzel bir zaman. Sepetine dön, seçimlerini gözden geçir ve alışverişini gönül rahatlığıyla tamamla.
+Aklın onlarda kaldıysa şimdi tam zamanı. Online mağazamıza uğra, sepetine bir göz at ve beğendiklerini indirimle al.
 
-Şimdiden keyifli alışverişler!
-
-Sevgiler
+Keyifli alışverişler!
 ```
 
 ### Tüm kullanıcılara yeni yıl kutlaması gönder. Kampanya yok, sadece iyi dilek.
@@ -50,7 +48,7 @@ Sevgiler
 SMS:
 
 ```text
-{{first_name}}, yeni yılınız kutlu olsun! Sağlık, huzur ve mutluluk dolu bir yıl dileriz.
+{{first_name}}, yeni yılınız kutlu olsun! Size ve sevdiklerinize sağlık, huzur ve mutluluk dolu bir yıl dileriz.
 ```
 
 Email:
@@ -60,11 +58,13 @@ Yeni yılınız kutlu olsun!
 
 Merhaba {{first_name}},
 
-Bir yılı daha geride bırakırken, bizimle olduğunuz için size içtenlikle teşekkür ederiz.
+Yeni bir yıla girerken size ve sevdiklerinize en içten dileklerimizi göndermek istedik.
 
-Yeni yılın size ve sevdiklerinize sağlık, huzur ve mutluluk getirmesini diliyoruz. Güzel haberlerle, keyifli anlarla ve gerçekleşen hayallerle dolu bir yıl olsun.
+Yeni yılın sağlık, huzur ve neşe getirmesini; güzel haberlerle, keyifli sofralarla ve sevdiklerinizle geçen bol bol zamanla dolmasını dileriz. Umarız kalbinizden geçen dilekler bu yıl bir bir gerçek olur.
 
-Mutlu yıllar!
+Yeni yılınız kutlu olsun!
+
+Sevgilerimizle
 ```
 
 ### istanbuldaki son 1 ayda sepete urun ekleyenlere mail at, kargo bedava
@@ -76,9 +76,9 @@ Sepetinizdeki ürünler için kargo bedava
 
 Merhaba {{first_name}},
 
-Sepetinize eklediğiniz ürünleri hatırlatmak istedik. Üstelik güzel bir haberimiz var: Kargo bedava!
+Sepetinize eklediğiniz ürünleri hatırlatmak istedik. Üstelik size güzel bir haberimiz var: Kargo bedava!
 
-Beğendiğiniz ürünlere yeniden göz atmak için sepetinizi ziyaret edebilir, siparişinizi kargo ücreti ödemeden tamamlayabilirsiniz.
+Beğendiğiniz ürünlere yeniden göz atmak ve siparişinizi kargo ücreti ödemeden tamamlamak için online mağazamıza bekliyoruz.
 
 Keyifli alışverişler dileriz.
 ```
@@ -88,7 +88,7 @@ Keyifli alışverişler dileriz.
 SMS:
 
 ```text
-Merhaba {{first_name}}, Ramazan paketimiz hazır! Sofranıza bereket katacak paketimizi mağazamızda keşfedin. Hayırlı Ramazanlar dileriz.
+Merhaba {{first_name}}, Ramazan paketimiz online mağazamızda! Sofranıza bereket, evinize huzur dileriz. Paketi incelemek için sizi de bekleriz.
 ```
 
 ### Ankara'daki yeni mağazamızın açılışını tüm müşterilerimize duyur. Açılış 10 Ocak'ta.
@@ -96,25 +96,23 @@ Merhaba {{first_name}}, Ramazan paketimiz hazır! Sofranıza bereket katacak pak
 SMS:
 
 ```text
-Merhaba {{first_name}}, Ankara'daki yeni mağazamız 10 Ocak'ta açılıyor! Açılışta sizi de aramızda görmek isteriz.
+Merhaba {{first_name}}, Ankara'daki yeni mağazamız 10 Ocak'ta açılıyor! Açılışımızda sizi de aramızda görmek isteriz.
 ```
 
 Email:
 
 ```text
-Ankara'daki yeni mağazamız 10 Ocak'ta açılıyor
+Ankara'daki yeni mağazamız 10 Ocak'ta açılıyor!
 
 Merhaba {{first_name}},
 
-Sizinle güzel bir haber paylaşmak istiyoruz: Ankara'daki yeni mağazamız 10 Ocak'ta kapılarını açıyor!
+Sizinle güzel bir haber paylaşmak istiyoruz: Ankara'daki yeni mağazamız 10 Ocak'ta açılıyor!
 
-Bugüne kadar internet üzerinden buluşuyorduk. Şimdi sizi mağazamızda da ağırlayacağımız için çok heyecanlıyız.
+Bu heyecanı sizinle birlikte yaşamak isteriz. Yolunuz Ankara'ya düşerse açılışımıza bekleriz.
 
-10 Ocak'ta yolunuz Ankara'ya düşerse açılışımıza bekleriz. O gün gelemezseniz de sorun değil, sizi daha sonra mağazamızda görmekten mutluluk duyarız.
+Ankara'ya gelemiyorsanız online mağazamızı dilediğiniz zaman ziyaret edebilirsiniz.
 
-Bu heyecanı bizimle paylaştığınız için teşekkür ederiz.
-
-Görüşmek üzere!
+10 Ocak'ta Ankara'da görüşmek dileğiyle!
 ```
 
 ### Bir yıldır bizden alışveriş yapmayanlara e-postayla büyük indirim haberini ver.
@@ -122,17 +120,17 @@ Görüşmek üzere!
 Email:
 
 ```text
-Büyük indirim başladı, sizi de bekleriz
+Büyük indirim haberimiz var!
 
 Merhaba {{first_name}},
 
-Size güzel bir haberimiz var: Mağazamızda büyük indirim var!
+Size güzel bir haberimiz var: Online mağazamızda büyük indirim var!
 
-Aklınızda olan bir ürün varsa ya da yalnızca yeni bir şeylere göz atmak istiyorsanız, şimdi tam zamanı. Online mağazamızı ziyaret edin, indirimli ürünleri rahatça inceleyin ve beğendiklerinizi sepetinize ekleyin.
+Aklınızda olan bir ürün varsa ya da yalnızca yeni bir şeyler keşfetmek istiyorsanız, şimdi göz atmanın tam zamanı. Kahvenizi alın, online mağazamızda keyifle gezinin ve size en çok hitap edenleri seçin.
 
-Sizi mağazamızda görmekten mutluluk duyarız.
+Sizi online mağazamıza bekliyoruz.
 
-Keyifli alışverişler dileriz.
+Keyifli alışverişler dileriz!
 ```
 
 ### Son 45 günde sepetine ürün eklememiş ve alışveriş de yapmamış kullanıcılara yeni koleksiyonu tanıt.
@@ -140,7 +138,7 @@ Keyifli alışverişler dileriz.
 SMS:
 
 ```text
-Merhaba {{first_name}}, yeni koleksiyonumuz sizi bekliyor! Yeni parçaları keşfetmek için mağazamıza göz atın.
+{{first_name}}, yeni koleksiyonumuz online mağazamızda! Yeni parçaları keşfetmek ve favorilerinizi seçmek için sizi bekliyoruz.
 ```
 
 Email:
@@ -150,13 +148,13 @@ Yeni koleksiyonumuzla tanışın
 
 Merhaba {{first_name}},
 
-Yeni koleksiyonumuzu sizinle paylaşmaktan mutluluk duyuyoruz.
+Yeni koleksiyonumuz online mağazamızda sizi bekliyor. Yeni bir şeyler keşfetmek istiyorsanız, başlamak için güzel bir an.
 
-Belki uzun zamandır aradığınız bir parça, belki de hiç aklınızda olmayan bir favori sizi bekliyor. Koleksiyona dilediğiniz zaman göz atabilir, beğendiğiniz ürünleri kendi temponuzda inceleyebilirsiniz.
+Koleksiyona kendi temponuzda göz atın, parçaları yakından inceleyin ve size en çok hitap edenleri seçin. Belki de aklınızdaki o parça bu koleksiyondadır.
 
-Yenilikleri keşfetmek için online mağazamızı ziyaret etmeniz yeterli.
+Online mağazamızı ziyaret edin, yeni koleksiyonu ilk bakışta değil, doya doya keşfedin.
 
-Keyifli keşifler dileriz!
+Keyifli keşifler dileriz.
 ```
 
 ### Ege'nin incisi İzmir'de oturan müşterilere yaz indirimi duyurusu, SMS ve e-posta.
@@ -164,33 +162,39 @@ Keyifli keşifler dileriz!
 SMS:
 
 ```text
-{{first_name}}, yaz indirimi sizi bekliyor! Yaz alışverişiniz için online mağazamıza göz atın.
+Merhaba {{first_name}}, yaz indirimi başladı! Yazın keyfini alışverişle çıkarmak için online mağazamıza bekliyoruz.
 ```
 
 Email:
 
 ```text
-Yaz indirimi sizi bekliyor
+Yaz indirimi başladı, sizi de bekliyoruz!
 
-{{first_name}}, size güzel bir haberimiz var: Online mağazamızda yaz indirimi zamanı!
+Merhaba {{first_name}},
 
-Uzun günlerin ve güneşli havanın keyfini çıkarırken alışverişinizi de indirimli yapabilirsiniz. Aklınızda olan bir şey varsa şimdi bakmak için güzel bir fırsat.
+Güneşli günlerin keyfine güzel bir haber daha ekliyoruz: Yaz indirimi başladı!
 
-Online mağazamızı ziyaret edin, yaz indirimini keşfedin ve beğendiklerinizi sepetinize ekleyin.
+Yaz için aklınızda olanlara göz atmanın tam zamanı. Bir fincan kahvenizi ya da soğuk bir içeceğinizi alın, online mağazamızı rahatça gezin ve indirimin tadını çıkarın.
 
-Keyifli alışverişler ve güzel bir yaz dileriz!
+Sizi online mağazamıza bekliyoruz.
+
+Keyifli bir yaz ve güzel alışverişler dileriz!
 ```
 
 ### Send an SMS to customers in Antalya who bought something in the last 14 days. Thank them and mention free returns.
 
-- Mistake: the SMS does not say "thank"
-- Mistake: the SMS does not say "free"
-- Mistake: the SMS does not say "return"
+SMS:
+
+```text
+{{first_name}}, alışverişiniz için teşekkür ederiz! İade etmek isterseniz iade ücretsiz. Online mağazamıza yine bekleriz.
+```
+
+### Antalya'daki müşterilere yaz indirimini İngilizce bir SMS ile duyur.
 
 SMS:
 
 ```text
-{{first_name}}, alışverişiniz için teşekkür ederiz! Ürününüz içinize sinmezse ücretsiz iade hakkınız var.
+Our summer sale is here! Treat yourself to something new for the sunny days ahead. Visit our online shop and discover the offers.
 ```
 
 ### Merhaba ekip, yönetimle konuştuk, stok eritmemiz lazım. Depoda çok mont kaldı, o yüzden montlarda %40'a varan indirim yapıyoruz, stoklarla sınırlı. Trabzon, Konya ve Eskişehir'deki müşterilerimize duyuralım. Dili sıcak olsun, fazla uzatmayalım.
@@ -198,7 +202,7 @@ SMS:
 SMS:
 
 ```text
-{{first_name}}, içinizi ısıtacak bir haberimiz var: Montlarda %40'a varan indirim başladı! Stoklarla sınırlı, kaçırmayın.
+Merhaba {{first_name}}, içinizi ısıtacak bir haberimiz var: Montlarda %40'a varan indirim başladı! Stoklarla sınırlı.
 ```
 
 Email:
@@ -210,9 +214,9 @@ Merhaba {{first_name}},
 
 İçinizi ısıtacak bir haberimiz var: Montlarda %40'a varan indirim başladı!
 
-Soğuk günlerde sizi sıcacık tutacak yeni montunuzu şimdi avantajlı fiyatlarla seçebilirsiniz. İster kendiniz için, ister sevdikleriniz için.
+İster kendinize yeni bir mont seçin, ister sevdiklerinize sıcacık bir sürpriz yapın. Online mağazamıza göz atın, size en çok yakışanı bulun.
 
-İndirim stoklarla sınırlı. Beğendiğiniz modeli kaçırmamak için mağazamıza göz atmayı unutmayın.
+Küçük bir hatırlatma: İndirim stoklarla sınırlı. Gözünüze kestirdiğiniz montu kaçırmamak için acele etmenizi öneririz.
 
 Sıcacık günler dileriz!
 ```
@@ -222,7 +226,7 @@ Sıcacık günler dileriz!
 SMS:
 
 ```text
-{{first_name}}, iade süresini hatırlatmak isteriz. Ürününüzü iade etmeyi düşünüyorsanız lütfen süre dolmadan işlemlerinizi başlatın.
+Merhaba {{first_name}}, iade etmek istediğiniz bir ürün varsa iade sürenizi kontrol etmeyi unutmayın.
 ```
 
 Email:
@@ -230,15 +234,15 @@ Email:
 ```text
 İade sürenizi kaçırmayın
 
-{{first_name}}, alışverişiniz için teşekkür ederiz.
+Merhaba {{first_name}},
 
-Ürünlerinizden memnun kaldığınızı umuyoruz. Yine de iade etmek istediğiniz bir ürün varsa, iade süresini gözden kaçırmamanız için size kısa bir hatırlatma yapmak istedik.
+Size küçük bir hatırlatma yapmak istedik: Satın aldığınız ürünlerin iadesi belirli bir süreyle sınırlıdır.
 
-Ürünlerinizi henüz incelemediyseniz bunun için biraz zaman ayırmanızı öneririz. İade etmeye karar verirseniz, siparişiniz için geçerli olan iade süresini kontrol edip işlemlerinizi süre dolmadan başlatabilirsiniz.
+Ürünlerinizi henüz incelemediyseniz bunun için kısa bir zaman ayırmanızı öneririz. İade etmek istediğiniz bir ürün varsa sürenizi kontrol edin ve işlemi son ana bırakmayın.
 
-Ürünlerinizden memnunsanız herhangi bir işlem yapmanıza gerek yok. Güle güle kullanın!
+Ürünlerinizden memnunsanız yapmanız gereken bir şey yok. Keyifle kullanmanızı dileriz.
 
-Sevgilerimizle
+Sevgiler
 ```
 
 ### Son 60 günde alışveriş yapan herkese memnuniyet anketi gönder. 3 gün içinde dolduranlara hediye çeki var.
@@ -246,23 +250,23 @@ Sevgilerimizle
 SMS:
 
 ```text
-{{first_name}}, görüşünüz bizim için değerli. Memnuniyet anketimizi 3 gün içinde doldurun, hediye çeki kazanın!
+Merhaba {{first_name}}, görüşünüz bizim için önemli. Memnuniyet anketimizi 3 gün içinde doldurun, hediye çeki sizin olsun!
 ```
 
 Email:
 
 ```text
-Görüşünüzü paylaşın, hediye çekiniz bizden
+Görüşünüzü paylaşın, hediye çeki sizin olsun
 
 Merhaba {{first_name}},
 
-Bizi tercih ettiğiniz için teşekkür ederiz. Size daha iyi hizmet verebilmek için alışveriş deneyiminizi sizden dinlemek istiyoruz.
-
-Nelerden memnun kaldınız, neleri daha iyi yapabiliriz? Memnuniyet anketimizi doldurarak düşüncelerinizi bizimle paylaşabilirsiniz.
+Alışveriş deneyiminiz hakkında ne düşündüğünüzü sizden duymak istiyoruz. Neleri beğendiniz, neleri daha iyi yapabiliriz? Memnuniyet anketimizde bizimle paylaşın.
 
 Anketi 3 gün içinde dolduran herkese teşekkür olarak bir hediye çeki veriyoruz.
 
+Olumlu ya da olumsuz, içten her yanıt bizim için değerli. Hediye çekinizi kaçırmamak için anketi 3 gün içinde doldurmayı unutmayın.
+
 Zaman ayırdığınız için şimdiden teşekkür ederiz.
 
-Sevgiler
+Sevgilerimizle
 ```

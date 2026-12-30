@@ -39,7 +39,7 @@ Each step is a small diff with its own test. Once the diff has been read and app
 
 **30 December**
 - [x] 15. Metrics and health check endpoints.
-- [ ] 16. Tuning: for the remaining time. After every 5 rounds, score and cost are reviewed to decide whether to continue.
+- [x] 16. Tuning: for the remaining time. After every 5 rounds, score and cost are reviewed to decide whether to continue.
 - [ ] 17. Final check of `README.md`, `DECISIONS.md` and `CLAUDE.md`; trial installation in a clean copy.
 - [ ] 18. Mask and add the session logs, make the repository public, delivery email.
 
