@@ -60,6 +60,20 @@ test('previews both kinds of recipients', async () => {
   expect(editor.get('[data-test="sms-preview"]').text()).toBe('Selam Değerli müşterimiz')
 })
 
+// The texts come from the LLM, so HTML in them must appear as text.
+test('shows HTML in the texts as text', async () => {
+  const html = '<img src="x" onerror="alert(1)">'
+  const content = { sms: html, email_subject: html, email_body: html }
+  const { editor, sms } = await openWritten({
+    ...reviewOf(content),
+    previews: { named: content, unnamed: content },
+  })
+  expect(sms().element.value).toBe(html)
+  expect(editor.get('[data-test="sms-preview"]').text()).toBe(html)
+  expect(editor.get('[data-test="email-preview"]').text()).toBe(html + html)
+  expect(editor.find('img').exists()).toBe(false)
+})
+
 test('shows only the fields of the selected channel', async () => {
   const { editor, stream } = await startWriting(['sms'])
   await stream.send(event('done', reviewOf(texts('Selam'))))

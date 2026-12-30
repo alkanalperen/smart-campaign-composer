@@ -101,7 +101,7 @@ func TestCreateCampaignRefuses(t *testing.T) {
 			http.StatusBadRequest, `{"error":"invalid_brief"}`},
 		"a brief that is too long": {`{"brief":"` + strings.Repeat("ş", 1001) + `"}`, llm.Mock{},
 			http.StatusBadRequest, `{"error":"invalid_brief"}`},
-		"a brief with a NUL character": {`{"brief":"Van'daki\u0000 kullanıcılara yaz"}`, llm.Mock{},
+		"a brief that shows nothing": {`{"brief":"\u200b\u0000"}`, llm.Mock{},
 			http.StatusBadRequest, `{"error":"invalid_brief"}`},
 		"a body that is not JSON": {`brief`, llm.Mock{},
 			http.StatusBadRequest, `{"error":"invalid_request"}`},

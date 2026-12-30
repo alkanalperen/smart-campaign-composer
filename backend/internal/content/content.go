@@ -57,7 +57,7 @@ type Lengths struct {
 	EmailBody    int `json:"email_body"`
 }
 
-var lineBreaks = regexp.MustCompile(`\s*[\r\n]+\s*`)
+var lineBreaks = regexp.MustCompile(`\s*\n\s*`)
 
 // Clean drops the texts of unused channels and characters that do not belong
 // into plain text. The subject becomes a single line, because a line break would
@@ -70,23 +70,47 @@ func (c Content) Clean(channels []contact.Channel) Content {
 		c.EmailSubject, c.EmailBody = "", ""
 	}
 	return Content{
-		SMS:          plainText(c.SMS),
-		EmailSubject: plainText(lineBreaks.ReplaceAllString(c.EmailSubject, " ")),
-		EmailBody:    plainText(c.EmailBody),
+		SMS:          PlainText(c.SMS),
+		EmailSubject: lineBreaks.ReplaceAllString(PlainText(c.EmailSubject), " "),
+		EmailBody:    PlainText(c.EmailBody),
 	}
 }
 
-var whitespace = strings.NewReplacer("\r\n", "\n", "\r", "\n", "\t", " ")
+// whitespace knows every kind of line break. The last character is a Braille cell
+// without dots.
+var whitespace = strings.NewReplacer("\r\n", "\n", "\r", "\n", "\v", "\n", "\f", "\n",
+	"\u0085", "\n", "\u2028", "\n", "\u2029", "\n", "\t", " ", "\u2800", " ")
 
-func plainText(text string) string {
-	text = whitespace.Replace(text)
+// PlainText drops everything from a text that the marketer cannot see on the
+// screen, and the spaces around it.
+func PlainText(text string) string {
+	previous := ' ' // The last character that stays.
 	text = strings.Map(func(r rune) rune {
-		if unicode.IsControl(r) && r != '\n' {
+		if r != '\n' && unicode.IsControl(r) || invisible(r) && !holdsEmoji(previous, r) {
 			return -1
 		}
+		previous = r
 		return r
-	}, text)
+	}, whitespace.Replace(text))
 	return strings.TrimSpace(text)
+}
+
+// invisible reports whether a screen shows nothing for a character. Whole sentences
+// can be written in such characters, and Claude can read them. Unicode calls them
+// default ignorable, but Go only has the parts of that property.
+func invisible(r rune) bool {
+	return unicode.In(r, unicode.Cf, unicode.Variation_Selector, unicode.Other_Default_Ignorable_Code_Point) &&
+		!unicode.Is(unicode.Prepended_Concatenation_Mark, r)
+}
+
+// holdsEmoji reports whether an invisible character can be a part of the emoji
+// before it. A red heart is a black one with a style, and a family is several people
+// with joiners in between. Some emoji start with a digit or a punctuation mark, but
+// only one with a letter.
+func holdsEmoji(previous, r rune) bool {
+	const joiner, style = '\u200d', '\ufe0f'
+	emoji := previous == 'ℹ' || unicode.In(previous, unicode.Symbol, unicode.Punct, unicode.Digit)
+	return r == style && emoji || r == joiner && (emoji || previous == style)
 }
 
 // Personalize fills in the first name of a user. An empty name gets a general

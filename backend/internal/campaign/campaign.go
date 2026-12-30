@@ -23,7 +23,7 @@ import (
 const maxBriefLength = 1000
 
 var (
-	// ErrInvalidBrief means that the brief is empty, too long or not plain text.
+	// ErrInvalidBrief means that the brief is empty or too long.
 	ErrInvalidBrief = errors.New("invalid brief")
 	// ErrModel means that the language model failed or gave an unusable answer.
 	ErrModel = errors.New("language model failed")
@@ -51,9 +51,9 @@ type Campaign struct {
 // campaign. A brief that does not fit completely is not saved, so there is
 // nothing that could be approved.
 func Create(ctx context.Context, pool *pgxpool.Pool, model llm.Model, brief string) (Campaign, error) {
-	brief = strings.TrimSpace(brief)
-	// Postgres cannot store a NUL character in a text column.
-	if brief == "" || utf8.RuneCountInString(brief) > maxBriefLength || strings.ContainsRune(brief, 0) {
+	// The model must not get an instruction that the marketer cannot see.
+	brief = content.PlainText(brief)
+	if brief == "" || utf8.RuneCountInString(brief) > maxBriefLength {
 		return Campaign{}, ErrInvalidBrief
 	}
 

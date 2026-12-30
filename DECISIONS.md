@@ -186,7 +186,7 @@ Key technical decisions, why they were made, the alternatives considered, and wh
 
 ## 16. A misled Claude can only return a wrong draft
 
-**Decision:** Claude gets the instructions as the system prompt and the brief as the user message. If its texts are rejected, it sees them again with the reason. It has no tools and sees no user data, not even the size of the audience. Consent is not a field of the rule, so no answer can change it. The JSON schema allows only the known fields, the backend validates every answer again, and the marketer approves the rule and the texts.
+**Decision:** Claude gets the instructions as the system prompt and the brief as the user message. If its texts are rejected, it sees them again with the reason. It has no tools and sees no user data, not even the size of the audience. Consent is not a field of the rule, so no answer can change it. The JSON schema allows only the known fields, the backend validates every answer again, and the marketer approves the rule and the texts. Characters that a screen does not show are removed from the brief and from Claude's answers, unless they hold an emoji together. Whole sentences can be written in them, and Claude could follow an instruction that the marketer never saw. The tests assume the worst: their models do exactly what an injected brief demands.
 
 **Why:** A brief is free text and can carry instructions of its own, such as "ignore the consent". Claude is told to treat it as material, but no wording guarantees that. The guarantee is that Claude cannot act: whatever it returns is a rule or a text on the screen, before anything is sent.
 
@@ -194,4 +194,4 @@ Key technical decisions, why they were made, the alternatives considered, and wh
 - Search briefs for suspicious phrases: easy to get around, and it refuses harmless briefs.
 - Give Claude the database as a tool: it could suggest a better audience, but a manipulated brief would then reach user data.
 
-**Cost:** Claude cannot notice that a rule selects nobody. The backend counts the audience, and the screen says it.
+**Cost:** Claude cannot notice that a rule selects nobody. The backend counts the audience, and the screen says it. A wrong draft that is valid is only stopped by the marketer, for example a rule that is wider than the brief, or a text with a link that the brief does not mention. Removing invisible characters also damages a few rare texts: the flags of England, Scotland and Wales turn black, and Persian words lose a part of their spelling.

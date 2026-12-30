@@ -33,7 +33,7 @@ Each step is a small diff with its own test. Once the diff has been read and app
 - [x] 11. Dropped connection and 5xx: retry with the same key, `unknown`.
 - [x] 12. Rate limit and `429`: 95/s per channel across 3 workers combined, `Retry-After` in two formats.
 - [x] 13. Withdrawn consent: while waiting for the rate limit and between two attempts.
-- [ ] 14. Bad LLM output and prompt injection samples.
+- [x] 14. Bad LLM output and prompt injection samples.
 
 ## Phase 4 · Tuning and delivery
 

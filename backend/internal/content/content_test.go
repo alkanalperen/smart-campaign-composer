@@ -92,6 +92,41 @@ func TestClean(t *testing.T) {
 	}
 }
 
+func TestCleanKnowsEveryLineBreak(t *testing.T) {
+	for _, lineBreak := range []string{"\n", "\r\n", "\r", "\v", "\f", "\u0085", "\u2028", "\u2029"} {
+		text := "Ankara" + lineBreak + "Van"
+		got := Content{SMS: text, EmailSubject: text}.Clean(both)
+		if want := (Content{SMS: "Ankara\nVan", EmailSubject: "Ankara Van"}); got != want {
+			t.Errorf("%+q: Clean = %+q, want %+q", lineBreak, got, want)
+		}
+	}
+}
+
+// The marketer approves what the screen shows, so nothing else may be in the text.
+func TestCleanDropsInvisibleCharacters(t *testing.T) {
+	tests := map[string]struct{ text, want string }{
+		"zero width space":   {"Se\u200blam", "Selam"},
+		"reversed direction": {"%\u202e05\u202c indirim", "%05 indirim"},
+		"hidden ASCII":       {"Selam\U000e0068\U000e0069", "Selam"},
+		"hidden bytes":       {"Selam 😀\U000e0158\U000e0159", "Selam 😀"},
+		"nothing to see":     {"\ufeff\u3164\u200b \u2800", ""},
+		"visible sign":       {"\u06dd", "\u06dd"},
+		// Without its invisible parts, a family falls apart and a heart turns black.
+		"emoji":                     {"👨\u200d👩\u200d👧 ❤\ufe0f\u200d🔥", "👨\u200d👩\u200d👧 ❤\ufe0f\u200d🔥"},
+		"emoji that are no symbols": {"1\ufe0f\u20e3 ‼\ufe0f ℹ\ufe0f", "1\ufe0f\u20e3 ‼\ufe0f ℹ\ufe0f"},
+		"parts of an emoji alone":   {"\u200d\ufe0f Selam \ufe0f\u200d", "Selam"},
+		"hidden between letters":    {"V\u200dI\ufe0fP", "VIP"},
+		"more parts than an emoji":  {"😀\u200d\u200d\ufe0f\u200d\ufe0f", "😀\u200d"},
+	}
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			if got := (Content{SMS: tt.text}).Clean(both).SMS; got != tt.want {
+				t.Errorf("Clean = %+q, want %+q", got, tt.want)
+			}
+		})
+	}
+}
+
 func TestPersonalize(t *testing.T) {
 	c := Content{SMS: "{{first_name}}, {{first_name}}!", EmailSubject: "{{first_name}}", EmailBody: "Selam {{first_name}}"}
 

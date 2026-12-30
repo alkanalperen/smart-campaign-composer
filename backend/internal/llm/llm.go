@@ -13,6 +13,7 @@ import (
 	"slices"
 
 	"smartcampaign/internal/contact"
+	"smartcampaign/internal/content"
 	"smartcampaign/internal/segment"
 )
 
@@ -68,6 +69,13 @@ func ParseReading(answer []byte) (Reading, error) {
 	if raw.Unsupported == nil {
 		// Without this the model could leave a problem unmentioned.
 		return Reading{}, errors.New("the list of unsupported requests is missing")
+	}
+	for i, request := range raw.Unsupported {
+		raw.Unsupported[i] = content.PlainText(request)
+		if raw.Unsupported[i] == "" {
+			// The screen would stop the campaign without saying why.
+			return Reading{}, errors.New("an unsupported request is without text")
+		}
 	}
 	if len(raw.Unsupported) > 0 {
 		return Reading{Unsupported: raw.Unsupported}, nil

@@ -33,9 +33,10 @@ func TestReadBriefAcceptsValidAnswer(t *testing.T) {
 	}
 }
 
-// The rest of the rule must not be usable once a request did not fit.
+// The rest of the rule must not be usable once a request did not fit. The request is
+// shown to the marketer, so nothing in it may turn the line around.
 func TestReadBriefDropsRuleWhenSomethingIsUnsupported(t *testing.T) {
-	reading, err := ReadBrief(t.Context(), answer(`{"rule":`+van+`,"channels":["sms"],"unsupported":["VIP"]}`), "")
+	reading, err := ReadBrief(t.Context(), answer(`{"rule":`+van+`,"channels":["sms"],"unsupported":["\u202eVIP"]}`), "")
 	if err != nil {
 		t.Fatalf("ReadBrief: %v", err)
 	}
@@ -58,6 +59,9 @@ func TestReadBriefRejectsBadAnswer(t *testing.T) {
 		"no channel":            {`{"rule":` + van + `,"channels":[],"unsupported":[]}`, "no channel"},
 		"unknown channel":       {`{"rule":` + van + `,"channels":["push"],"unsupported":[]}`, `unknown channel "push"`},
 		"repeated channel":      {`{"rule":` + van + `,"channels":["sms","sms"],"unsupported":[]}`, "selected twice"},
+		// The screen would stop the campaign without a reason.
+		"blank request":     {`{"rule":` + van + `,"channels":["sms"],"unsupported":["VIP"," "]}`, "without text"},
+		"invisible request": {`{"rule":` + van + `,"channels":["sms"],"unsupported":["\u200d\ufe0f\u2800"]}`, "without text"},
 	}
 	for name, tt := range tests {
 		t.Run(name, func(t *testing.T) {

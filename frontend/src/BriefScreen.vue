@@ -18,7 +18,7 @@ const example =
   'Son 30 günde sepetine ürün ekleyip alışveriş yapmayan İstanbul’daki kullanıcılara %30 indirim hatırlatması gönder. Samimi ama kısa olsun.'
 
 const failures = {
-  invalid_brief: 'Brief boş olamaz, en fazla 1000 karakter olabilir ve yalnızca metin içerebilir.',
+  invalid_brief: 'Brief boş olamaz ve en fazla 1000 karakter olabilir.',
   llm_failed: 'Brief’ten geçerli bir kitle kuralı çıkarılamadı.',
   llm_unavailable: llmUnavailable,
   unavailable: 'Sunucuya ulaşılamadı.',
