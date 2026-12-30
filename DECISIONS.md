@@ -89,7 +89,7 @@ Key technical decisions, why they were made, the alternatives considered, and wh
 
 ## 8. The rate limit is kept as time slots in Postgres
 
-**Decision:** Each channel has a single row that holds the next free send time. With an atomic `UPDATE`, a worker takes the next slot, waits until then and sends. Every provider request takes a slot, retries included. The target rate is 95 messages per second per channel; two slots are about 10.5 ms apart. In each worker only one message per channel waits for its slot at a time. If all of them did, a worker that stalls for a moment would send up to 20 messages at once afterwards.
+**Decision:** Each channel has a single row that holds the next free send time. With an atomic `UPDATE`, a worker takes the next slot, waits until then and sends. Every provider request takes a slot, retries included. The target rate is 95 messages per second per channel; two slots are about 10.5 ms apart. In each worker only one message per channel waits for its slot at a time. If all of them did, a worker that stalls for a moment would send up to 20 messages at once afterwards. A slot more than 5 seconds ahead and a pause of more than an hour are ignored: they were written before the clock of the database was set back.
 
 **Why:** Sends are evenly spaced, and the limit holds regardless of the number of workers. The shared counter needs no extra component; Postgres is enough.
 
@@ -97,7 +97,7 @@ Key technical decisions, why they were made, the alternatives considered, and wh
 - A counter per second: simple, but it bursts at the second boundary. 100 messages at 0.99 and 100 at 1.01 mean 200 messages within 20 ms.
 - One sender per channel: little database load, but it needs a handover when that worker dies, and the other workers sit idle.
 
-**Cost:** The limit holds at the moment we send. If network latency varies, the provider may briefly see more than 100 requests per second. The target of 95 leaves room for this, and `429` catches the rest. Every send also needs a database write.
+**Cost:** The limit holds at the moment we send. If network latency varies, the provider may briefly see more than 100 requests per second. The target of 95 leaves room for this, and `429` catches the rest. Every send also needs a database write. If the clock of the database is set back by less than an hour, a pause that was already over counts again: the channel stands still until the clock has caught up, but no message is lost.
 
 ## 9. `429` pauses the channel and does not use up an attempt
 

@@ -52,8 +52,8 @@ func TestWorkersShareTheSlots(t *testing.T) {
 // A process that stalls would use all of its slots at once when it goes on.
 func TestWorkerHoldsOneSlotPerChannel(t *testing.T) {
 	pool := dbtest.New(t)
-	if _, err := pool.Exec(t.Context(), "update send_slots set next_slot = now() + interval '1 minute'"); err != nil {
-		t.Fatalf("take the next minute: %v", err)
+	if _, err := pool.Exec(t.Context(), "update send_slots set next_slot = clock_timestamp() + interval '4 seconds'"); err != nil {
+		t.Fatalf("take the next seconds: %v", err)
 	}
 	before := nextSlot(t, pool, contact.SMS)
 	w := newWorker(pool, nil)
@@ -72,6 +72,45 @@ func TestWorkerHoldsOneSlotPerChannel(t *testing.T) {
 
 	if got := nextSlot(t, pool, contact.SMS).Sub(before).Round(time.Millisecond); got != spacing.Round(time.Millisecond) {
 		t.Errorf("%d waiting messages took slots for %v, want one slot of %v", workersPerChannel, got, spacing)
+	}
+}
+
+// The times in the table are then far ahead. Waiting for them would use up all attempts
+// of a message without a single request.
+func TestClockWasSetBack(t *testing.T) {
+	for name, change := range map[string]string{
+		"after messages were sent": "update send_slots set next_slot = clock_timestamp() + interval '15 minutes'",
+		"after a pause":            "update send_slots set paused_until = clock_timestamp() + interval '2 hours'",
+	} {
+		t.Run(name, func(t *testing.T) {
+			pool, key := oneMessage(t)
+			if _, err := pool.Exec(t.Context(), change); err != nil {
+				t.Fatalf("set the clock back: %v", err)
+			}
+			w := newWorker(pool, nil)
+			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+			defer cancel()
+			if pause, err := w.waitForSlot(ctx, contact.SMS); err != nil || pause != 0 {
+				t.Fatalf("waitForSlot = %v, %v, want a slot at once", pause, err)
+			}
+			if ahead := time.Until(nextSlot(t, pool, contact.SMS)); ahead > time.Second {
+				t.Errorf("the next slot is still %v ahead", ahead)
+			}
+			fake := &fakeProvider{}
+			if err := work(t, pool, fake, key, 1); err != nil || len(fake.requests) != 1 {
+				t.Errorf("Work = %v after %d requests, want 1", err, len(fake.requests))
+			}
+		})
+	}
+}
+
+func TestLongestPauseIsKept(t *testing.T) {
+	w := newWorker(dbtest.New(t), nil)
+	if err := w.pauseChannel(t.Context(), contact.SMS, time.Hour); err != nil {
+		t.Fatalf("pauseChannel: %v", err)
+	}
+	if pause, err := w.waitForSlot(t.Context(), contact.SMS); err != nil || pause < 59*time.Minute {
+		t.Errorf("waitForSlot = %v, %v, want a pause of an hour", pause, err)
 	}
 }
 
