@@ -10,12 +10,17 @@ import (
 	"github.com/prometheus/client_golang/prometheus/promhttp"
 )
 
+// requestsAtOnce is how many requests are answered at the same time. One of them may
+// hold a database connection for as long as it counts, and others need those too.
+const requestsAtOnce = 2
+
 // Handler serves everything that the gatherer knows. A metric that cannot be read is
 // logged and left out, because the others are needed most of all when something is
-// broken.
+// broken. Requests above the limit get the status 503.
 func Handler(gatherer prometheus.Gatherer) http.Handler {
 	return promhttp.HandlerFor(gatherer, promhttp.HandlerOpts{
-		ErrorHandling: promhttp.ContinueOnError,
-		ErrorLog:      slog.NewLogLogger(slog.Default().Handler(), slog.LevelError),
+		ErrorHandling:       promhttp.ContinueOnError,
+		ErrorLog:            slog.NewLogLogger(slog.Default().Handler(), slog.LevelError),
+		MaxRequestsInFlight: requestsAtOnce,
 	})
 }

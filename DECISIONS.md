@@ -208,4 +208,4 @@ Key technical decisions, why they were made, the alternatives considered, and wh
 - Write the format by hand: no dependency, but the histograms and the escaping would be our own code.
 - Prometheus and Grafana as services in Compose: graphs without further work, but two more services to download and start, and the case asks only for the endpoint.
 
-**Cost:** Every request for the metrics of the API counts the whole message table. With millions of messages, the numbers would have to be kept up to date instead. Nobody collects the metrics yet, so there is no history and no alert. A collector has to ask each worker by itself.
+**Cost:** Every request for the metrics of the API counts the whole message table. Nobody has to log in for that, so each process answers only two such requests at a time and refuses the others with `503`. With millions of messages, the numbers would have to be kept up to date instead. Nobody collects the metrics yet, so there is no history and no alert. A collector has to ask each worker by itself.
