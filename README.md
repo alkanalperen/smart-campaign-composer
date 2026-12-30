@@ -4,7 +4,7 @@ Turns a marketer's brief into an audience rule and SMS/email texts with Claude, 
 
 ## Setup
 
-You need Docker with Compose, and port 8080 has to be free.
+You need Docker with Compose, and port 8080 has to be free. An API key is not needed. If `ANTHROPIC_API_KEY` is already set in your shell, the real Claude answers, and that costs money; `env -u ANTHROPIC_API_KEY docker compose up` starts without this key.
 
 1. Get the code:
 
@@ -21,11 +21,11 @@ You need Docker with Compose, and port 8080 has to be free.
 
 3. Open http://localhost:8080 and click "Örnek brief’i kullan", "Kitleyi çıkar", "Mesajları üret" and "Onayla", one after the other. The campaign goes to 297 phone numbers and 268 email addresses, and the dashboard is usually finished within 20 seconds.
 
-This needs no API key: a mock LLM answers, and the screen says so. It only looks for known phrases in simple Turkish briefs, so compare the rule on the screen with your brief.
+Without an API key, a mock LLM answers, and the screen says so. It only looks for known phrases in simple Turkish briefs, so compare the rule on the screen with your brief.
 
 For the real Claude:
 
-1. Copy `.env.example` to `.env` and write your key into it. The file says where to get one.
+1. Copy `.env.example` to `.env` and write your key into it. The file says where to get one. A key that is set in your shell is used instead of this one.
 2. Run `docker compose up` again. The notice about the mock LLM disappears.
 
 A campaign then costs about 2 cents, and Anthropic stores the requests for 30 days. If Claude does not answer, the screen says so and offers a retry; the mock LLM never steps in.

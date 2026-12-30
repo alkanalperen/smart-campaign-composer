@@ -34,7 +34,7 @@ services:
     restart: unless-stopped
     environment:
       <<: *backend-environment
-      # From the file .env. Without a key, the mock LLM answers.
+      # From the shell or the file .env. Without a key, the mock LLM answers.
       ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
     depends_on: &needs-database
       postgres:

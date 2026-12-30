@@ -4,10 +4,10 @@ An application that turns a marketer's brief into an audience rule and SMS/email
 
 ## Commands
 
-- `make up`: builds and starts all services. The interface is at http://localhost:8080. With an API key in `.env`, every campaign asks Claude, which costs money; without one, the mock LLM answers.
+- `make up`: builds and starts all services. The interface is at http://localhost:8080. With an API key in the shell or in `.env` (the shell comes first), every campaign asks Claude, which costs money; without one, the mock LLM answers.
 - `make down`: stops the services. Database data is kept.
 - `make test`: runs all tests in Docker. The machine needs neither Go nor Node.
-- `make eval`: lets the real Claude read the sample briefs and write texts for those that fit, and writes the score to `docs/eval/report.md`. It asks only for answers that are missing in `docs/eval/answers.jsonl` or belong to an older prompt. Needs an API key in `.env`; all answers together cost about 0.60 dollars, so ask the developer first.
+- `make eval`: lets the real Claude read the sample briefs and write texts for those that fit, and writes the score to `docs/eval/report.md`. It asks only for answers that are missing in `docs/eval/answers.jsonl` or belong to an older prompt. Needs an API key in the shell or in `.env`; all answers together cost about 0.60 dollars, so ask the developer first.
 - `make score`: scores the saved answers of Claude again. Free, and needs no key.
 
 ## Structure
