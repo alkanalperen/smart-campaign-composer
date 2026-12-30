@@ -2,14 +2,19 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/json/v2"
 	"fmt"
 	"io"
+	"maps"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"os/exec"
+	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -345,6 +350,100 @@ func TestWithdrawnConsentStopsWaitingMessages(t *testing.T) {
 	}
 }
 
+// Each worker answers for itself: whether it reaches the database, and what became of
+// its requests.
+func TestWorkerReportsHealthAndMetrics(t *testing.T) {
+	t.Parallel()
+	var requests atomic.Int64
+	b := newBackend(t, func(mockprovider.Message) mockprovider.Behavior {
+		switch requests.Add(1) {
+		case 1:
+			return mockprovider.Behavior{Failure: mockprovider.ServerError}
+		case 2:
+			return mockprovider.Behavior{Failure: mockprovider.LostAnswer}
+		case 3:
+			return mockprovider.Behavior{Failure: mockprovider.Busy, BusyFor: time.Second}
+		}
+		return mockprovider.Behavior{}
+	})
+	campaign := b.createCampaign(t)
+	if response := b.approve(campaign); response.Code != http.StatusNoContent {
+		t.Fatalf("approve: %d %s", response.Code, response.Body)
+	}
+	provider := httptest.NewServer(b.received.Handler())
+	t.Cleanup(provider.Close)
+	address := freeAddress(t)
+	startWorker(t, b.pool, provider.URL, "LISTEN_ADDR="+address)
+	get := func(path string) (code int, body string) {
+		response, err := http.Get("http://" + address + path)
+		if err != nil {
+			return 0, err.Error()
+		}
+		defer response.Body.Close()
+		read, _ := io.ReadAll(response.Body)
+		return response.StatusCode, string(read)
+	}
+	b.waitUntilSent(t, campaign)
+
+	if code, body := get("/healthz"); code != http.StatusOK {
+		t.Errorf("health = %d %s", code, body)
+	}
+	_, metrics := get("/metrics")
+	got := map[string]int{}
+	for _, match := range regexp.MustCompile(`(?m)^campaign_provider_request_duration_seconds_count\{channel="\w+",outcome="(\w+)"\} (\d+)$`).FindAllStringSubmatch(metrics, -1) {
+		count, _ := strconv.Atoi(match[2])
+		got[match[1]] += count
+	}
+	if want := map[string]int{"accepted": campaign.total(), "unclear": 2, "busy": 1}; !maps.Equal(got, want) {
+		t.Errorf("requests = %v, want %v", got, want)
+	}
+
+	admin, err := pgx.Connect(t.Context(), os.Getenv("TEST_DATABASE_URL"))
+	if err != nil {
+		t.Fatalf("connect: %v", err)
+	}
+	t.Cleanup(func() { admin.Close(context.Background()) })
+	name := b.pool.Config().ConnConfig.Database
+	if _, err := admin.Exec(t.Context(), "alter database "+name+" allow_connections false"); err != nil {
+		t.Fatalf("lock the database: %v", err)
+	}
+	if _, err := admin.Exec(t.Context(), "select pg_terminate_backend(pid) from pg_stat_activity where datname = $1", name); err != nil {
+		t.Fatalf("cut the connections: %v", err)
+	}
+	waitFor(t, "an unhealthy worker", func() bool {
+		code, _ := get("/healthz")
+		return code == http.StatusServiceUnavailable
+	})
+}
+
+// Otherwise it would send messages, and nobody could watch it.
+func TestWorkerStopsWithoutItsAddress(t *testing.T) {
+	t.Parallel()
+	taken, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("listen: %v", err)
+	}
+	defer taken.Close()
+
+	worker := startWorker(t, dbtest.New(t), "http://127.0.0.1:1", "LISTEN_ADDR="+taken.Addr().String())
+	defer time.AfterFunc(20*time.Second, func() { _ = worker.Process.Kill() }).Stop()
+	_ = worker.Wait()
+
+	if code := worker.ProcessState.ExitCode(); code != 1 {
+		t.Errorf("exit code = %d, want 1", code)
+	}
+}
+
+func freeAddress(t *testing.T) string {
+	t.Helper()
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("find a free address: %v", err)
+	}
+	defer listener.Close()
+	return listener.Addr().String()
+}
+
 func reliable(mockprovider.Message) mockprovider.Behavior {
 	return mockprovider.Behavior{Latency: time.Millisecond}
 }
@@ -497,11 +596,13 @@ func (b *backend) checkOneMessagePerAddress(t *testing.T, c campaign) {
 // workerName is how the database knows the connections of a worker.
 const workerName = "worker"
 
-func startWorker(t *testing.T, pool *pgxpool.Pool, providerURL string) *exec.Cmd {
+func startWorker(t *testing.T, pool *pgxpool.Pool, providerURL string, settings ...string) *exec.Cmd {
 	t.Helper()
 	worker := exec.Command(os.Args[0])
 	database := dbtest.URL(t, pool) + "?application_name=" + workerName
-	worker.Env = append(os.Environ(), "RUN_AS_WORKER=1", "DATABASE_URL="+database, "PROVIDER_URL="+providerURL)
+	// All workers of the tests run on one machine, so they cannot use the same port.
+	worker.Env = append(os.Environ(), "RUN_AS_WORKER=1", "DATABASE_URL="+database, "PROVIDER_URL="+providerURL, "LISTEN_ADDR=127.0.0.1:0")
+	worker.Env = append(worker.Env, settings...)
 	worker.Stdout, worker.Stderr = t.Output(), t.Output()
 	if err := worker.Start(); err != nil {
 		t.Fatalf("start a worker: %v", err)

@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"iter"
 	"slices"
+	"time"
 
 	"smartcampaign/internal/contact"
 	"smartcampaign/internal/content"
@@ -44,12 +45,15 @@ type Reading struct {
 }
 
 // ReadBrief asks the model to read the brief and validates its answer.
-func ReadBrief(ctx context.Context, model Model, brief string) (Reading, error) {
+func ReadBrief(ctx context.Context, model Model, brief string) (reading Reading, err error) {
+	began := time.Now()
+	defer func() { measure(readBriefCall, began, err == nil, err) }()
+
 	answer, err := model.ReadBrief(ctx, brief)
 	if err != nil {
 		return Reading{}, fmt.Errorf("ask the model to read the brief: %w", err)
 	}
-	reading, err := ParseReading(answer)
+	reading, err = ParseReading(answer)
 	if err != nil {
 		return Reading{}, fmt.Errorf("check the model's reading of the brief: %w", err)
 	}

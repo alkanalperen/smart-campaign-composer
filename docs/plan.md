@@ -38,7 +38,7 @@ Each step is a small diff with its own test. Once the diff has been read and app
 ## Phase 4 · Tuning and delivery
 
 **30 December**
-- [ ] 15. Metrics and health check endpoints.
+- [x] 15. Metrics and health check endpoints.
 - [ ] 16. Tuning: for the remaining time. After every 5 rounds, score and cost are reviewed to decide whether to continue.
 - [ ] 17. Final check of `README.md`, `DECISIONS.md` and `CLAUDE.md`; trial installation in a clean copy.
 - [ ] 18. Mask and add the session logs, make the repository public, delivery email.

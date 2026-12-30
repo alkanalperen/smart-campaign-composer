@@ -195,3 +195,16 @@ Key technical decisions, why they were made, the alternatives considered, and wh
 - Give Claude the database as a tool: it could suggest a better audience, but a manipulated brief would then reach user data.
 
 **Cost:** Claude cannot notice that a rule selects nobody. The backend counts the audience, and the screen says it. A wrong draft that is valid is only stopped by the marketer, for example a rule that is wider than the brief, or a text with a link that the brief does not mention. Removing invisible characters also damages a few rare texts: the flags of England, Scotland and Wales turn black, and Persian words lose a part of their spelling.
+
+## 17. Message counts come from the database, the rest from each process
+
+**Decision:** The API and every worker serve `/metrics` in the format of Prometheus. The API reads the number of messages by channel and status from the database each time somebody asks, together with the pause of each channel. What only one process knows is counted there: how long the provider takes and what it answers in the workers, and the answers of Claude with their tokens in the API. A metric that cannot be read is left out, so the others are still there when the database is gone. `/healthz` answers `200` only if the process reaches the database. It does not ask Claude, because that would cost money. The metrics are written with the official Go client of Prometheus.
+
+**Why:** The message table is what the dashboard shows and what the workers write, so the numbers cannot disagree. Counters in the workers start again at zero with every restart, and a worker that crashes takes its numbers along.
+
+**Alternatives:**
+- Count the messages in the workers: no query, but the numbers of all workers have to be added up, and a crash loses some.
+- Write the format by hand: no dependency, but the histograms and the escaping would be our own code.
+- Prometheus and Grafana as services in Compose: graphs without further work, but two more services to download and start, and the case asks only for the endpoint.
+
+**Cost:** Every request for the metrics of the API counts the whole message table. With millions of messages, the numbers would have to be kept up to date instead. Nobody collects the metrics yet, so there is no history and no alert. A collector has to ask each worker by itself.

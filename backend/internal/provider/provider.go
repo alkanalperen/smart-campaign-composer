@@ -13,6 +13,9 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/prometheus/client_golang/prometheus"
+	"github.com/prometheus/client_golang/prometheus/promauto"
+
 	"smartcampaign/internal/contact"
 )
 
@@ -87,10 +90,39 @@ func New(url string) (*Client, error) {
 	}}, nil
 }
 
+var requestDuration = promauto.NewHistogramVec(prometheus.HistogramOpts{
+	Name: "campaign_provider_request_duration_seconds",
+	Help: "How long a request to the provider took. The outcome is accepted, busy, refused, no_connection, " +
+		"or unclear if the message may have been delivered or not.",
+}, []string{"channel", "outcome"})
+
 // Send hands a message over to the provider with a single request. After an error
 // other than ErrRefused and ErrNotTaken, the message may have been delivered all the
 // same: the answer may have been lost.
 func (c *Client) Send(ctx context.Context, message Message) error {
+	began := time.Now()
+	err := c.send(ctx, message)
+	requestDuration.WithLabelValues(string(message.Channel), outcome(err)).Observe(time.Since(began).Seconds())
+	return err
+}
+
+func outcome(err error) string {
+	var busy *BusyError
+	switch {
+	case err == nil:
+		return "accepted"
+	case errors.As(err, &busy):
+		return "busy"
+	case errors.Is(err, ErrRefused):
+		return "refused"
+	case errors.Is(err, ErrNotTaken):
+		return "no_connection"
+	default:
+		return "unclear"
+	}
+}
+
+func (c *Client) send(ctx context.Context, message Message) error {
 	body, err := json.Marshal(message)
 	if err != nil {
 		return fmt.Errorf("encode message: %w", err)

@@ -9,6 +9,8 @@ Only Docker and `make` are needed.
 - `make up` builds and starts everything. The interface is at http://localhost:8080. Without `ANTHROPIC_API_KEY` in `.env` or in the environment, a mock LLM answers; `.env.example` shows the setting.
 - `make test` runs all tests. It needs no API key.
 
+http://localhost:8080/healthz says whether the API reaches its database, and http://localhost:8080/metrics shows the messages by status and what Claude answered, in the format of Prometheus. Each worker has both paths as well, but only inside the Docker network: `docker compose exec worker wget -qO- http://127.0.0.1:8080/metrics`.
+
 The technical decisions and their reasons are in `DECISIONS.md`.
 
 ## Limitations

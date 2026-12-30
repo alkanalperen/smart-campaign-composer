@@ -4,14 +4,17 @@ import (
 	"context"
 	"errors"
 	"io"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"smartcampaign/internal/contact"
+	"smartcampaign/internal/metrics/metricstest"
 )
 
 var message = Message{Key: "1:email:2", Channel: contact.Email, To: "2@example.com", Subject: "Konu", Body: "Şu \"metin\""}
@@ -117,6 +120,57 @@ func TestSendReportsMissingProvider(t *testing.T) {
 	if err := newClient(t, server.URL).Send(t.Context(), message); meaning(err) != ErrNotTaken {
 		t.Errorf("Send returned %v, want %v", err, ErrNotTaken)
 	}
+}
+
+func TestSendMeasuresRequests(t *testing.T) {
+	for want, code := range map[string]int{
+		"accepted":      http.StatusAccepted,
+		"busy":          http.StatusTooManyRequests,
+		"refused":       http.StatusBadRequest,
+		"unclear":       http.StatusServiceUnavailable,
+		"no_connection": 0,
+	} {
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(code) }))
+		if code == 0 {
+			server.Close()
+		}
+		count := func() float64 {
+			count, _ := metricstest.Read(t, "campaign_provider_request_duration_seconds", string(message.Channel), want)
+			return count
+		}
+		before := count()
+		_ = newClient(t, server.URL).Send(t.Context(), message)
+		server.Close()
+		if got := count() - before; got != 1 {
+			t.Errorf("%s: %v requests were counted, want 1", want, got)
+		}
+	}
+}
+
+// synctest runs on a fake clock, so the time is exact.
+func TestSendMeasuresTheTimeOfARequest(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		client := newClient(t, "http://provider.example")
+		client.http.Transport = slowTransport(3 * time.Second)
+		_, before := metricstest.Read(t, "campaign_provider_request_duration_seconds", string(message.Channel), "accepted")
+
+		if err := client.Send(t.Context(), message); err != nil {
+			t.Fatalf("Send: %v", err)
+		}
+
+		_, after := metricstest.Read(t, "campaign_provider_request_duration_seconds", string(message.Channel), "accepted")
+		if took := after - before; math.Abs(took-3) > 0.001 {
+			t.Errorf("measured %v seconds, want 3", took)
+		}
+	})
+}
+
+// slowTransport accepts every message after this time, without a network.
+type slowTransport time.Duration
+
+func (s slowTransport) RoundTrip(*http.Request) (*http.Response, error) {
+	time.Sleep(time.Duration(s))
+	return &http.Response{StatusCode: http.StatusAccepted, Body: http.NoBody}, nil
 }
 
 // meaning returns the known error in err, or nil if the outcome is open.

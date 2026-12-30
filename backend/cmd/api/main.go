@@ -11,11 +11,14 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/prometheus/client_golang/prometheus"
+
 	"smartcampaign/internal/api"
 	"smartcampaign/internal/db"
 	"smartcampaign/internal/health"
 	"smartcampaign/internal/httpserver"
 	"smartcampaign/internal/llm"
+	"smartcampaign/internal/metrics"
 	"smartcampaign/internal/sending"
 )
 
@@ -41,9 +44,13 @@ func run(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	if err := prometheus.Register(sending.NewCollector(pool)); err != nil {
+		return err
+	}
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", health.Handler(pool.Ping))
+	mux.Handle("GET /metrics", metrics.Handler(prometheus.DefaultGatherer))
 	mux.Handle("/api/", api.New(pool, queue, chooseModel(os.Getenv("ANTHROPIC_API_KEY")), ctx.Done()))
 
 	slog.Info("api listening", "addr", addr)

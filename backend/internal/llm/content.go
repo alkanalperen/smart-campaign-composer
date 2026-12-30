@@ -5,6 +5,7 @@ import (
 	"encoding/json/v2"
 	"fmt"
 	"strings"
+	"time"
 
 	"smartcampaign/internal/contact"
 	"smartcampaign/internal/content"
@@ -38,8 +39,10 @@ func WriteContent(
 ) (content.Content, error) {
 	request := ContentRequest{Brief: brief, Channels: channels}
 	for attempt := 1; ; attempt++ {
+		began := time.Now()
 		answer, err := streamContent(ctx, model, request, show)
 		if err != nil {
+			measure(writeContentCall, began, false, err)
 			return content.Content{}, fmt.Errorf("ask the model to write the content: %w", err)
 		}
 
@@ -49,6 +52,7 @@ func WriteContent(
 		if err == nil {
 			problems = check(written)
 		}
+		measure(writeContentCall, began, err == nil && len(problems) == 0, err)
 		if err == nil && (len(problems) == 0 || attempt == contentAttempts) {
 			return written, nil
 		}

@@ -60,6 +60,7 @@ services:
       <<: *needs-database
       mock-provider:
         condition: service_healthy
+    healthcheck: *http-healthcheck
 
   mock-provider:
     build: backend

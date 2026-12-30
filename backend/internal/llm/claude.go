@@ -52,6 +52,7 @@ func (c Claude) ReadBrief(ctx context.Context, brief string) ([]byte, error) {
 	}
 	slog.Info("Claude read a brief", "stop_reason", response.StopReason,
 		"input_tokens", response.Usage.InputTokens, "output_tokens", response.Usage.OutputTokens)
+	countTokens(readBriefCall, response.Usage.InputTokens, response.Usage.OutputTokens)
 	if err := checkStopReason(response.StopReason); err != nil {
 		return nil, err
 	}
@@ -76,21 +77,29 @@ func (c Claude) WriteContent(ctx context.Context, request ContentRequest) iter.S
 		defer stream.Close()
 
 		var stopReason anthropic.StopReason
+		// The answer tells its tokens at the beginning and once more, or several times,
+		// at the end. Each time they are the tokens so far.
+		var input, output int64
+		defer func() { countTokens(writeContentCall, input, output) }()
 		for stream.Next() {
 			switch event := stream.Current().AsAny().(type) {
+			case anthropic.MessageStartEvent:
+				input, output = event.Message.Usage.InputTokens, event.Message.Usage.OutputTokens
 			case anthropic.ContentBlockDeltaEvent:
 				if text, ok := event.Delta.AsAny().(anthropic.TextDelta); ok && !yield(text.Text, nil) {
 					return
 				}
 			case anthropic.MessageDeltaEvent:
 				stopReason = event.Delta.StopReason
-				slog.Info("Claude wrote texts", "stop_reason", stopReason,
-					"input_tokens", event.Usage.InputTokens, "output_tokens", event.Usage.OutputTokens)
+				input, output = max(input, event.Usage.InputTokens), max(output, event.Usage.OutputTokens)
 			}
 		}
 		if err := stream.Err(); err != nil {
 			yield("", fmt.Errorf("%w: %w", ErrUnavailable, err))
-		} else if err := checkStopReason(stopReason); err != nil {
+			return
+		}
+		slog.Info("Claude wrote texts", "stop_reason", stopReason, "input_tokens", input, "output_tokens", output)
+		if err := checkStopReason(stopReason); err != nil {
 			yield("", err)
 		}
 	}

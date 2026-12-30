@@ -50,6 +50,11 @@ test('a campaign goes from the brief to the finished dashboard', async ({ page, 
   await expect(page.getByTestId('approval')).toContainText(`Kampanya onaylandı: ${sms} SMS`)
   await expect(dashboard.getByRole('status')).toHaveText('Gönderim bitti.')
 
+  expect(await (await request.get('/healthz')).json()).toEqual({ status: 'ok' })
+  const metrics = await (await request.get('/metrics')).text()
+  expect(metrics).toContain(`\ncampaign_messages{channel="sms",status="sent"} ${sms}\n`)
+  expect(metrics).toContain('\ncampaign_llm_answer_duration_seconds_count{call="read_brief",outcome="accepted"} 1\n')
+
   // The dashboard only repeats what the database says. The provider knows what it
   // really got.
   const messages: Message[] = await (await request.get(`${process.env.PROVIDER_URL}/messages`)).json()

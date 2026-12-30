@@ -13,6 +13,7 @@ An application that turns a marketer's brief into an audience rule and SMS/email
 ## Structure
 
 - `backend/`: a single Go module. `cmd/api`, `cmd/worker` and `cmd/mockprovider` are separate processes; shared code lives under `internal/`. `cmd/setup` applies the migrations in `internal/db/migrations` and loads the seed data before the others start. `cmd/eval` measures how well Claude reads briefs; the sample briefs are in `internal/eval/briefs.json`.
+- `/healthz` on the API, the workers and the mock provider, `/metrics` on the API and the workers. A metric is defined in the package that measures it; `internal/metrics` only serves them.
 - `frontend/`: Vue 3 and TypeScript. nginx serves the interface and forwards API requests to the `api` service.
 - `e2e/`: one browser test with Playwright, from the brief to the finished dashboard.
 - `docker-compose.yml` defines the application, `docker-compose.test.yml` only the environment of `make test` and `make eval`. That one reuses the services of the application for the browser test.

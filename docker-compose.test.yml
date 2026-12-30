@@ -47,7 +47,7 @@ services:
       frontend:
         condition: service_started
       worker:
-        condition: service_started
+        condition: service_healthy
 
   # The application itself, as docker-compose.yml defines it. The frontend is the
   # exception: it publishes no port, because a running application may use it.
