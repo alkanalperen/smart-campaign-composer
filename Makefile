@@ -22,13 +22,17 @@ test:
 	$(TEST_COMPOSE) down; \
 	exit $$failed
 
-# Lets the real Claude read 30 sample briefs and scores its answers. Needs an API
-# key in .env and costs about 0.40 dollars.
+# Lets the real Claude read 30 sample briefs and write texts for the 16 that fit, and
+# scores the answers. Needs an API key in .env. Claude is asked only for answers that
+# are missing or belong to an older prompt; all of them cost about 0.60 dollars. If a
+# question gets no answer, the answers to the others are kept.
 eval:
 	$(TEST_COMPOSE) build eval
-	$(TEST_COMPOSE) run --rm -T --no-deps eval ask > docs/eval/answers.new
-	$(MAKE) score ANSWERS=docs/eval/answers.new
-	mv docs/eval/answers.new docs/eval/answers.jsonl
+	@failed=0; \
+	$(TEST_COMPOSE) run --rm -T --no-deps eval ask < $(ANSWERS) > docs/eval/answers.new || failed=1; \
+	if [ -s docs/eval/answers.new ]; then mv docs/eval/answers.new $(ANSWERS); fi; \
+	exit $$failed
+	$(MAKE) score
 
 # Scores the saved answers again, for example after an expected answer was
 # corrected. It asks nobody and costs nothing.

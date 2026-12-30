@@ -89,12 +89,19 @@ var readingSchema = schema(`{
 // ReadingPrompt identifies what Claude is asked when it reads a brief: the model,
 // how thoroughly it thinks, the instructions and the schema. A score is only valid
 // for the prompt that it was measured with.
-func ReadingPrompt() string {
-	schema, err := json.Marshal(readingSchema, json.Deterministic(true))
+func ReadingPrompt() string { return fingerprint(readingInstructions, readingSchema) }
+
+// ContentPrompt is the same for the texts of the given channels.
+func ContentPrompt(channels []contact.Channel) string {
+	return fingerprint(contentInstructions(channels)+correction, contentSchema(channels))
+}
+
+func fingerprint(instructions string, schema map[string]any) string {
+	encoded, err := json.Marshal(schema, json.Deterministic(true))
 	if err != nil {
-		panic(err) // The schema is a constant of this file.
+		panic(err) // The schemas are constants of this file.
 	}
-	sum := sha256.Sum256(fmt.Appendf(nil, "%s\n%s\n%s\n%s", claudeModel, claudeEffort, readingInstructions, schema))
+	sum := sha256.Sum256(fmt.Appendf(nil, "%s\n%s\n%s\n%s", claudeModel, claudeEffort, instructions, encoded))
 	return hex.EncodeToString(sum[:6])
 }
 
@@ -134,6 +141,9 @@ Use only facts from the brief. Do not make up a discount, a code, a date, a link
 
 Do not tell readers how they were selected: no city, no number of days, and no remark that they bought nothing. A reminder of the products in the cart is fine if the brief is about them.`
 }
+
+// correction follows an answer with problems.
+const correction = "This answer was rejected: %s. Correct it and write all texts again."
 
 func contentSchema(channels []contact.Channel) map[string]any {
 	var fields []string

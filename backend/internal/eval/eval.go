@@ -1,9 +1,8 @@
-// Package eval measures how well Claude reads briefs. Claude reads sample briefs,
-// and its answers are compared with the answers that a person expects.
+// Package eval measures how well Claude reads briefs and writes texts. Claude gets
+// sample briefs, and its answers are compared with what a person expects.
 package eval
 
 import (
-	"bytes"
 	"context"
 	_ "embed"
 	"encoding/json/jsontext"
@@ -11,19 +10,21 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"net/http"
+	"iter"
 	"slices"
 	"time"
 
 	"github.com/anthropics/anthropic-sdk-go/v2/option"
 
+	"smartcampaign/internal/contact"
+	"smartcampaign/internal/content"
 	"smartcampaign/internal/llm"
 )
 
 // parallelCalls keeps a run short and still far below the rate limits of the API.
 const parallelCalls = 5
 
-// Sample is a brief with the answer that a person expects.
+// Sample is a brief with the answers that a person expects.
 type Sample struct {
 	Brief string `json:"brief"`
 	// HeldOut samples make the score. Their mistakes are counted but not shown, so
@@ -33,6 +34,17 @@ type Sample struct {
 	// expressions. Each has to match a request that Claude lists, and each request
 	// that Claude lists has to match one of them.
 	Want jsontext.Value `json:"want"`
+	// Texts is missing if the campaign has to stop: nobody writes texts for it.
+	Texts *Texts `json:"texts"`
+}
+
+// Texts is what a person expects of the texts, as regular expressions that ignore
+// upper and lower case. What no text may contain is in texts.go.
+type Texts struct {
+	// Say has to be in the SMS and in the email.
+	Say []string `json:"say"`
+	// Avoid must be in neither of them, for example an internal detail of the brief.
+	Avoid []string `json:"avoid"`
 }
 
 //go:embed briefs.json
@@ -47,14 +59,22 @@ func Samples() ([]Sample, error) {
 	return samples, nil
 }
 
+// writeCall marks the answers to the second call.
+const writeCall = "write"
+
 // Answer is what Claude made of a sample.
 type Answer struct {
-	Brief  string         `json:"brief"`
+	Brief string `json:"brief"`
+	// Call is empty if Claude read the brief, and writeCall if it wrote the texts.
+	Call   string         `json:"call,omitzero"`
 	Answer jsontext.Value `json:"answer,omitzero"`
 	// Error is set instead of Answer if Claude did not finish, for example because
 	// it refused.
 	Error string `json:"error,omitzero"`
-	// Prompt is what llm.ReadingPrompt returned when Claude was asked.
+	// Rejected is the first try, if the backend sent the texts back.
+	Rejected *llm.RejectedContent `json:"rejected,omitzero"`
+	// Prompt is what llm.ReadingPrompt or llm.ContentPrompt returned when Claude was
+	// asked.
 	Prompt       string    `json:"prompt"`
 	Model        string    `json:"model"`
 	AskedAt      time.Time `json:"asked_at"`
@@ -62,23 +82,73 @@ type Answer struct {
 	OutputTokens int64     `json:"output_tokens"`
 }
 
-// Ask lets Claude read the samples and writes one answer per line, in the order of
-// the samples. An answer is written as soon as those before it are there, so an
-// interrupted run keeps what was already paid for. Samples that the API gave no
-// answer to are left out and make the run fail.
-func Ask(ctx context.Context, out io.Writer, samples []Sample, apiKey string, options ...option.RequestOption) error {
+// question is one call that a sample needs.
+type question struct {
+	brief, call, prompt string
+	channels            []contact.Channel // For the texts.
+}
+
+// questions returns the calls for all samples. Texts are written for the channels
+// that a person expects, so a brief that Claude read wrongly does not count twice.
+func questions(samples []Sample) (all []question, err error) {
+	var writing []question
+	for _, sample := range samples {
+		all = append(all, question{brief: sample.Brief, prompt: llm.ReadingPrompt()})
+		if sample.Texts == nil {
+			continue
+		}
+		want, err := llm.ParseReading(sample.Want)
+		if err != nil {
+			return nil, fmt.Errorf("read the expected answer to %q: %w", sample.Brief, err)
+		}
+		writing = append(writing, question{sample.Brief, writeCall, llm.ContentPrompt(want.Channels), want.Channels})
+	}
+	return append(all, writing...), nil
+}
+
+func (q question) answeredBy(a Answer) bool {
+	return a.Brief == q.brief && a.Call == q.call && a.Prompt == q.prompt
+}
+
+// Ask lets Claude read the samples and write texts for them, and writes one answer
+// per line. Answers of earlier runs cost nothing: those that still belong to the
+// prompts are written first, and Claude is asked only for the rest. A question that
+// the API gives no answer to is left out and makes the run fail.
+func Ask(ctx context.Context, out io.Writer, samples []Sample, known []Answer, apiKey string, options ...option.RequestOption) error {
+	all, err := questions(samples)
+	if err != nil {
+		return err
+	}
+	write := func(answer Answer) error {
+		if err := json.MarshalWrite(out, answer); err != nil {
+			return fmt.Errorf("write an answer: %w", err)
+		}
+		if _, err := io.WriteString(out, "\n"); err != nil {
+			return fmt.Errorf("write an answer: %w", err)
+		}
+		return nil
+	}
+	var missing []question
+	for _, q := range all {
+		if i := slices.IndexFunc(known, q.answeredBy); i < 0 {
+			missing = append(missing, q)
+		} else if err := write(known[i]); err != nil {
+			return err
+		}
+	}
+
 	type result struct {
 		answer Answer
 		err    error
 	}
 	slots := make(chan struct{}, parallelCalls)
-	results := make([]chan result, len(samples))
-	for i, sample := range samples {
+	results := make([]chan result, len(missing))
+	for i, q := range missing {
 		results[i] = make(chan result, 1)
 		go func() {
 			slots <- struct{}{}
 			defer func() { <-slots }()
-			answer, err := ask(ctx, sample.Brief, apiKey, options)
+			answer, err := q.ask(ctx, apiKey, options)
 			results[i] <- result{answer, err}
 		}()
 	}
@@ -88,26 +158,34 @@ func Ask(ctx context.Context, out io.Writer, samples []Sample, apiKey string, op
 		r := <-received
 		if r.err != nil {
 			failures = append(failures, r.err)
-			continue
-		}
-		if err := json.MarshalWrite(out, r.answer); err != nil {
-			return fmt.Errorf("write an answer: %w", err)
-		}
-		if _, err := io.WriteString(out, "\n"); err != nil {
-			return fmt.Errorf("write an answer: %w", err)
+		} else if err := write(r.answer); err != nil {
+			return err
 		}
 	}
 	if len(failures) > 0 {
-		return fmt.Errorf("%d of %d briefs got no answer, the first because of: %w", len(failures), len(samples), failures[0])
+		return fmt.Errorf("%d of %d questions got no answer, the first because of: %w", len(failures), len(missing), failures[0])
 	}
 	return nil
 }
 
-func ask(ctx context.Context, brief, apiKey string, options []option.RequestOption) (Answer, error) {
-	answer := Answer{Brief: brief, Prompt: llm.ReadingPrompt(), AskedAt: time.Now().UTC().Truncate(time.Second)}
-	options = append(slices.Clip(options), option.WithMiddleware(answer.countTokens))
+func (q question) ask(ctx context.Context, apiKey string, options []option.RequestOption) (Answer, error) {
+	answer := Answer{Brief: q.brief, Call: q.call, Prompt: q.prompt, AskedAt: time.Now().UTC().Truncate(time.Second)}
+	claude := llm.NewClaude(apiKey, options...)
+	claude.Used = func(model string, input, output int64) {
+		answer.Model = model
+		answer.InputTokens += input
+		answer.OutputTokens += output
+	}
 
-	text, err := llm.NewClaude(apiKey, options...).ReadBrief(ctx, brief)
+	var text []byte
+	var err error
+	if q.call == writeCall {
+		model := &recorder{Model: claude}
+		text, err = q.write(ctx, model)
+		answer.Rejected = model.rejected
+	} else {
+		text, err = claude.ReadBrief(ctx, q.brief)
+	}
 	switch {
 	case errors.Is(err, llm.ErrUnavailable):
 		return Answer{}, err
@@ -121,34 +199,31 @@ func ask(ctx context.Context, brief, apiKey string, options []option.RequestOpti
 	return answer, nil
 }
 
-// countTokens reads the model and the tokens from a response on its way to the
-// client.
-func (a *Answer) countTokens(request *http.Request, next option.MiddlewareNext) (*http.Response, error) {
-	response, err := next(request)
-	if err != nil {
-		return response, err
+// write returns the texts as the marketer would get them: Claude has a second try,
+// and what a screen does not show is gone.
+func (q question) write(ctx context.Context, claude llm.Model) ([]byte, error) {
+	check := func(c content.Content) []content.Problem {
+		// No first name in the seed data is longer than the fallback, which counts
+		// anyway.
+		problems, _ := c.Clean(q.channels).Check(q.channels, 0)
+		return problems
 	}
-	body, err := io.ReadAll(response.Body)
-	_ = response.Body.Close()
+	texts, err := llm.WriteContent(ctx, claude, q.brief, q.channels, check, func(content.Content) {})
 	if err != nil {
 		return nil, err
 	}
-	response.Body = io.NopCloser(bytes.NewReader(body))
+	return json.Marshal(texts.Clean(q.channels))
+}
 
-	var message struct {
-		Model string `json:"model"`
-		Usage struct {
-			InputTokens  int64 `json:"input_tokens"`
-			OutputTokens int64 `json:"output_tokens"`
-		} `json:"usage"`
-	}
-	// A response that is no message, such as an error, costs nothing.
-	if json.Unmarshal(body, &message) == nil && message.Model != "" {
-		a.Model = message.Model
-		a.InputTokens += message.Usage.InputTokens
-		a.OutputTokens += message.Usage.OutputTokens
-	}
-	return response, nil
+// recorder is a model that remembers the texts that were sent back.
+type recorder struct {
+	llm.Model
+	rejected *llm.RejectedContent
+}
+
+func (r *recorder) WriteContent(ctx context.Context, request llm.ContentRequest) iter.Seq2[string, error] {
+	r.rejected = request.Rejected
+	return r.Model.WriteContent(ctx, request)
 }
 
 // ReadAnswers reads what Ask has written.

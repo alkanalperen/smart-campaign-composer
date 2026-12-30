@@ -215,7 +215,7 @@ func TestReportHidesMistakesInHeldOutSamples(t *testing.T) {
 }
 
 // api stands in for the API of Claude. It answers a brief that is a number after
-// that many milliseconds.
+// that many milliseconds. Its first texts are always too long.
 func api(t *testing.T, mostAtOnce *atomic.Int32) []option.RequestOption {
 	var running atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -223,12 +223,34 @@ func api(t *testing.T, mostAtOnce *atomic.Int32) []option.RequestOption {
 		defer running.Add(-1)
 
 		var request struct {
+			Stream   bool
 			Messages []struct {
 				Content []struct{ Text string } `json:"content"`
 			} `json:"messages"`
 		}
 		if err := json.UnmarshalRead(r.Body, &request, json.MatchCaseInsensitiveNames(true)); err != nil {
 			t.Errorf("read request: %v", err)
+			return
+		}
+		if request.Stream {
+			sms := "Kısa"
+			if len(request.Messages) == 1 {
+				sms = strings.Repeat("Uzun ", 40)
+			}
+			w.Header().Set("Content-Type", "text/event-stream")
+			_, _ = fmt.Fprintf(w, `event: message_start
+data: {"type":"message_start","message":{"id":"1","type":"message","role":"assistant","model":"claude-opus-5-6","content":[],"usage":{"input_tokens":70,"output_tokens":1}}}
+
+event: content_block_start
+data: {"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}
+
+event: content_block_delta
+data: {"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"{\"sms\":\"%s\"}"}}
+
+event: message_delta
+data: {"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":30}}
+
+`, sms)
 			return
 		}
 		w.Header().Set("Content-Type", "application/json")
@@ -259,7 +281,7 @@ func TestAskWritesAnswersInOrder(t *testing.T) {
 	var out strings.Builder
 	var mostAtOnce atomic.Int32
 
-	if err := Ask(t.Context(), &out, samples, "key", api(t, &mostAtOnce)...); err != nil {
+	if err := Ask(t.Context(), &out, samples, nil, "key", api(t, &mostAtOnce)...); err != nil {
 		t.Fatalf("Ask: %v", err)
 	}
 
@@ -289,12 +311,77 @@ func TestAskWritesAnswersInOrder(t *testing.T) {
 // answers that were paid for are kept.
 func TestAskFailsWithoutAnAnswer(t *testing.T) {
 	var out strings.Builder
-	err := Ask(t.Context(), &out, []Sample{{Brief: "1"}, {Brief: "wrong key"}, {Brief: "2"}}, "key", api(t, new(atomic.Int32))...)
-	if err == nil || !strings.Contains(err.Error(), "1 of 3 briefs") {
+	err := Ask(t.Context(), &out, []Sample{{Brief: "1"}, {Brief: "wrong key"}, {Brief: "2"}}, nil, "key", api(t, new(atomic.Int32))...)
+	if err == nil || !strings.Contains(err.Error(), "1 of 3 questions") {
 		t.Errorf("Ask returned %v", err)
 	}
 	if answers, err := ReadAnswers(strings.NewReader(out.String())); err != nil || len(answers) != 2 {
 		t.Errorf("answers = %+v, %v, want the two others", answers, err)
+	}
+}
+
+// The texts are what the marketer would get: Claude may correct them once.
+func TestAskWritesTexts(t *testing.T) {
+	samples := []Sample{{Brief: "1", Want: fits(`"sms"`, istanbul), Texts: &Texts{Say: []string{"kısa"}}}}
+	var out strings.Builder
+	if err := Ask(t.Context(), &out, samples, nil, "key", api(t, new(atomic.Int32))...); err != nil {
+		t.Fatalf("Ask: %v", err)
+	}
+
+	answers, err := ReadAnswers(strings.NewReader(out.String()))
+	if err != nil || len(answers) != 2 {
+		t.Fatalf("ReadAnswers = %+v, %v, want 2 answers", answers, err)
+	}
+	texts := answers[1]
+	if answers[0].Call != "" || answers[0].Rejected != nil || texts.Call != writeCall {
+		t.Errorf("calls = %+v", answers)
+	}
+	// Whoever improves the prompt wants to know what was wrong with the first try.
+	if texts.Rejected == nil || texts.Rejected.Reason != "sms: too_long" || !strings.Contains(texts.Rejected.Answer, "Uzun Uzun") {
+		t.Errorf("rejected = %+v, want the first try", texts.Rejected)
+	}
+	if string(texts.Answer) != `{"sms":"Kısa","email_subject":"","email_body":""}` || texts.Error != "" {
+		t.Errorf("texts = %s, error %q", texts.Answer, texts.Error)
+	}
+	if texts.InputTokens != 140 || texts.OutputTokens != 60 || texts.Model != "claude-opus-5-6" ||
+		texts.Prompt != llm.ContentPrompt([]contact.Channel{contact.SMS}) {
+		t.Errorf("texts = %+v", texts)
+	}
+}
+
+// Every answer costs money, so nobody pays twice for the same one.
+func TestAskKeepsKnownAnswers(t *testing.T) {
+	want := fits(`"sms"`, istanbul)
+	samples := []Sample{{Brief: "1", Want: want, Texts: &Texts{Say: []string{"a"}}}, {Brief: "2"}, {Brief: "wrong key"}}
+	prompt := llm.ReadingPrompt()
+	known := []Answer{
+		{Brief: "a brief that is gone", Answer: want, Prompt: prompt},
+		{Brief: "2", Answer: want, Prompt: "older"},
+		{Brief: "1", Call: writeCall, Error: "refusal", Prompt: llm.ContentPrompt([]contact.Channel{contact.SMS})},
+		{Brief: "wrong key", Answer: want, Prompt: prompt},
+		{Brief: "1", Answer: want, Prompt: prompt},
+	}
+	var out strings.Builder
+
+	if err := Ask(t.Context(), &out, samples, known, "key", api(t, new(atomic.Int32))...); err != nil {
+		t.Fatalf("Ask: %v", err)
+	}
+
+	answers, err := ReadAnswers(strings.NewReader(out.String()))
+	if err != nil {
+		t.Fatalf("ReadAnswers: %v", err)
+	}
+	var got []string
+	for _, answer := range answers {
+		paid := "known"
+		if answer.InputTokens > 0 {
+			paid = "asked"
+		}
+		got = append(got, strings.TrimSpace(answer.Brief+" "+answer.Call)+" "+paid)
+	}
+	// If a later question fails, the known answers are already there.
+	if want := "1 known, wrong key known, 1 write known, 2 asked"; strings.Join(got, ", ") != want {
+		t.Errorf("answers = %s, want %s", strings.Join(got, ", "), want)
 	}
 }
 

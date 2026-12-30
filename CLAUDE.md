@@ -7,12 +7,12 @@ An application that turns a marketer's brief into an audience rule and SMS/email
 - `make up`: builds and starts all services. The interface is at http://localhost:8080.
 - `make down`: stops the services. Database data is kept.
 - `make test`: runs all tests in Docker. The machine needs neither Go nor Node.
-- `make eval`: lets the real Claude read 30 sample briefs and writes the score to `docs/eval/report.md`. Needs an API key in `.env` and costs about 0.40 dollars, so ask the developer first.
+- `make eval`: lets the real Claude read 30 sample briefs and write texts for 16 of them, and writes the score to `docs/eval/report.md`. It asks only for answers that are missing in `docs/eval/answers.jsonl` or belong to an older prompt. Needs an API key in `.env`; all answers together cost about 0.60 dollars, so ask the developer first.
 - `make score`: scores the saved answers of Claude again. Free, and needs no key.
 
 ## Structure
 
-- `backend/`: a single Go module. `cmd/api`, `cmd/worker` and `cmd/mockprovider` are separate processes; shared code lives under `internal/`. `cmd/setup` applies the migrations in `internal/db/migrations` and loads the seed data before the others start. `cmd/eval` measures how well Claude reads briefs; the sample briefs are in `internal/eval/briefs.json`.
+- `backend/`: a single Go module. `cmd/api`, `cmd/worker` and `cmd/mockprovider` are separate processes; shared code lives under `internal/`. `cmd/setup` applies the migrations in `internal/db/migrations` and loads the seed data before the others start. `cmd/eval` measures how well Claude reads briefs and writes texts; the sample briefs with the expectations are in `internal/eval/briefs.json`.
 - `/healthz` on the API, the workers and the mock provider, `/metrics` on the API and the workers. A metric is defined in the package that measures it; `internal/metrics` only serves them.
 - `frontend/`: Vue 3 and TypeScript. nginx serves the interface and forwards API requests to the `api` service.
 - `e2e/`: one browser test with Playwright, from the brief to the finished dashboard.

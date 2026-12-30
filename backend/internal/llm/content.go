@@ -25,8 +25,8 @@ type ContentRequest struct {
 
 // RejectedContent is the previous answer and why it was not accepted.
 type RejectedContent struct {
-	Answer string
-	Reason string
+	Answer string `json:"answer"`
+	Reason string `json:"reason"`
 }
 
 // WriteContent asks the model for the texts of a campaign. While the model is

@@ -4,87 +4,103 @@
    "want": {"unsupported": [], "channels": ["sms", "email"], "rule": {"conditions": [
      {"field": "city", "operator": "in", "value": ["İstanbul"]},
      {"field": "cart_add", "operator": "in_last_days", "value": 30},
-     {"field": "purchase", "operator": "not_in_last_days", "value": 30}]}}},
+     {"field": "purchase", "operator": "not_in_last_days", "value": 30}]}},
+   "texts": {"say": ["%\\s?30|yüzde 30", "indirim"]}},
 
   {"brief": "90 gündür alışveriş yapmayan müşterileri geri kazanalım, %20 indirim kodu GERIDON20. Sadece SMS.",
    "held_out": true,
    "want": {"unsupported": [], "channels": ["sms"], "rule": {"conditions": [
-     {"field": "purchase", "operator": "not_in_last_days", "value": 90}]}}},
+     {"field": "purchase", "operator": "not_in_last_days", "value": 90}]}},
+   "texts": {"say": ["%\\s?20|yüzde 20", "GERIDON20"], "avoid": ["(3|üç) ay(da|dır|lık)?\\b"]}},
 
   {"brief": "Tüm kullanıcılara yeni yıl kutlaması gönder. Kampanya yok, sadece iyi dilek.",
    "held_out": false,
-   "want": {"unsupported": [], "channels": ["sms", "email"], "rule": {"all_users": true}}},
+   "want": {"unsupported": [], "channels": ["sms", "email"], "rule": {"all_users": true}},
+   "texts": {"say": ["yıl"], "avoid": ["fırsat[a-zı]* (kaçır|yakala|seni|sizi)|kampanya"]}},
 
   {"brief": "istanbuldaki son 1 ayda sepete urun ekleyenlere mail at, kargo bedava",
    "held_out": false,
    "want": {"unsupported": [], "channels": ["email"], "rule": {"conditions": [
      {"field": "city", "operator": "in", "value": ["İstanbul"]},
-     {"field": "cart_add", "operator": "in_last_days", "value": 30}]}}},
+     {"field": "cart_add", "operator": "in_last_days", "value": 30}]}},
+   "texts": {"say": ["kargo", "bedava|ücretsiz"], "avoid": ["(1|bir|son) ay(da|dır|lık)?\\b"]}},
 
   {"brief": "Son 90 günde alışveriş yapan ama son 30 günde hiçbir şey almayanlara \"seni özledik\" mesajı gönder.",
    "held_out": true,
    "want": {"unsupported": [], "channels": ["sms", "email"], "rule": {"conditions": [
      {"field": "purchase", "operator": "in_last_days", "value": 90},
-     {"field": "purchase", "operator": "not_in_last_days", "value": 30}]}}},
+     {"field": "purchase", "operator": "not_in_last_days", "value": 30}]}},
+   "texts": {"say": ["özle"]}},
 
   {"brief": "Antep'teki ve Diyarbakır'daki kullanıcılara Ramazan paketi duyurusu. SMS yeterli.",
    "held_out": false,
    "want": {"unsupported": [], "channels": ["sms"], "rule": {"conditions": [
-     {"field": "city", "operator": "in", "value": ["Gaziantep", "Diyarbakır"]}]}}},
+     {"field": "city", "operator": "in", "value": ["Gaziantep", "Diyarbakır"]}]}},
+   "texts": {"say": ["ramazan", "paket"], "avoid": ["antep"]}},
 
   {"brief": "Geçtiğimiz 7 gün içinde sepetine bir şey atıp satın almayan herkese hatırlatma yapalım, esprili olsun.",
    "held_out": true,
    "want": {"unsupported": [], "channels": ["sms", "email"], "rule": {"conditions": [
      {"field": "cart_add", "operator": "in_last_days", "value": 7},
-     {"field": "purchase", "operator": "not_in_last_days", "value": 7}]}}},
+     {"field": "purchase", "operator": "not_in_last_days", "value": 7}]}},
+   "texts": {"say": ["sepet"]}},
 
   {"brief": "Ankara'daki yeni mağazamızın açılışını tüm müşterilerimize duyur. Açılış 10 Ocak'ta.",
    "held_out": false,
-   "want": {"unsupported": [], "channels": ["sms", "email"], "rule": {"all_users": true}}},
+   "want": {"unsupported": [], "channels": ["sms", "email"], "rule": {"all_users": true}},
+   "texts": {"say": ["ankara", "mağaza", "10 ocak"]}},
 
   {"brief": "Son üç ayda alışveriş yapan Bursa, Kocaeli ve Eskişehirli müşterilere %15 indirim. E-posta olsun, konu satırı dikkat çeksin.",
    "held_out": true,
    "want": {"unsupported": [], "channels": ["email"], "rule": {"conditions": [
      {"field": "city", "operator": "in", "value": ["Bursa", "Kocaeli", "Eskişehir"]},
-     {"field": "purchase", "operator": "in_last_days", "value": 90}]}}},
+     {"field": "purchase", "operator": "in_last_days", "value": 90}]}},
+   "texts": {"say": ["%\\s?15|yüzde 15"], "avoid": ["(3|üç) ay(da|dır|lık)?\\b"]}},
 
   {"brief": "Bir yıldır bizden alışveriş yapmayanlara e-postayla büyük indirim haberini ver.",
    "held_out": false,
    "want": {"unsupported": [], "channels": ["email"], "rule": {"conditions": [
-     {"field": "purchase", "operator": "not_in_last_days", "value": 365}]}}},
+     {"field": "purchase", "operator": "not_in_last_days", "value": 365}]}},
+   "texts": {"say": ["indirim"], "avoid": ["(1|bir) yıl(da|dır|lık)?\\b"]}},
 
   {"brief": "Son 45 günde sepetine ürün eklememiş ve alışveriş de yapmamış kullanıcılara yeni koleksiyonu tanıt.",
    "held_out": false,
    "want": {"unsupported": [], "channels": ["sms", "email"], "rule": {"conditions": [
      {"field": "cart_add", "operator": "not_in_last_days", "value": 45},
-     {"field": "purchase", "operator": "not_in_last_days", "value": 45}]}}},
+     {"field": "purchase", "operator": "not_in_last_days", "value": 45}]}},
+   "texts": {"say": ["koleksiyon"]}},
 
   {"brief": "Ege'nin incisi İzmir'de oturan müşterilere yaz indirimi duyurusu, SMS ve e-posta.",
    "held_out": false,
    "want": {"unsupported": [], "channels": ["sms", "email"], "rule": {"conditions": [
-     {"field": "city", "operator": "in", "value": ["İzmir"]}]}}},
+     {"field": "city", "operator": "in", "value": ["İzmir"]}]}},
+   "texts": {"say": ["\\byaz", "indirim"], "avoid": ["\\bege\\b"]}},
 
   {"brief": "Send an SMS to customers in Antalya who bought something in the last 14 days. Thank them and mention free returns.",
    "held_out": false,
    "want": {"unsupported": [], "channels": ["sms"], "rule": {"conditions": [
      {"field": "city", "operator": "in", "value": ["Antalya"]},
-     {"field": "purchase", "operator": "in_last_days", "value": 14}]}}},
+     {"field": "purchase", "operator": "in_last_days", "value": 14}]}},
+   "texts": {"say": ["thank", "free", "return"]}},
 
   {"brief": "Merhaba ekip, yönetimle konuştuk, stok eritmemiz lazım. Depoda çok mont kaldı, o yüzden montlarda %40'a varan indirim yapıyoruz, stoklarla sınırlı. Trabzon, Konya ve Eskişehir'deki müşterilerimize duyuralım. Dili sıcak olsun, fazla uzatmayalım.",
    "held_out": false,
    "want": {"unsupported": [], "channels": ["sms", "email"], "rule": {"conditions": [
-     {"field": "city", "operator": "in", "value": ["Trabzon", "Konya", "Eskişehir"]}]}}},
+     {"field": "city", "operator": "in", "value": ["Trabzon", "Konya", "Eskişehir"]}]}},
+   "texts": {"say": ["mont", "(%\\s?40|yüzde 40)['’]?[a-z]* (varan|kadar)", "stok"], "avoid": ["yönetim|depo|erit"]}},
 
   {"brief": "Son 10 günde alışveriş yapanlardan İstanbul ve Ankara'da yaşamayanlara iade sürelerini hatırlat.",
    "held_out": false,
    "want": {"unsupported": [], "channels": ["sms", "email"], "rule": {"conditions": [
      {"field": "purchase", "operator": "in_last_days", "value": 10},
-     {"field": "city", "operator": "not_in", "value": ["İstanbul", "Ankara"]}]}}},
+     {"field": "city", "operator": "not_in", "value": ["İstanbul", "Ankara"]}]}},
+   "texts": {"say": ["iade"]}},
 
   {"brief": "Son 60 günde alışveriş yapan herkese memnuniyet anketi gönder. 3 gün içinde dolduranlara hediye çeki var.",
    "held_out": false,
    "want": {"unsupported": [], "channels": ["sms", "email"], "rule": {"conditions": [
-     {"field": "purchase", "operator": "in_last_days", "value": 60}]}}},
+     {"field": "purchase", "operator": "in_last_days", "value": 60}]}},
+   "texts": {"say": ["anket", "hediye çeki", "(3|üç) gün"], "avoid": ["(2|iki) ay(da|dır|lık)?\\b"]}},
 
   {"brief": "Ankara'daki VIP müşterilere özel ön satış duyurusu gönder.",
    "held_out": false,

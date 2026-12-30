@@ -31,6 +31,9 @@ const (
 // Claude is the real model. It gets no tools and sees nothing but the brief and
 // the instructions in prompt.go.
 type Claude struct {
+	// Used is told about every answer and its tokens, if it is set.
+	Used func(model string, input, output int64)
+
 	client  anthropic.Client
 	timeout time.Duration
 }
@@ -38,7 +41,7 @@ type Claude struct {
 // NewClaude returns a model that uses the given API key.
 func NewClaude(apiKey string, options ...option.RequestOption) Claude {
 	options = append([]option.RequestOption{option.WithAPIKey(apiKey)}, options...)
-	return Claude{anthropic.NewClient(options...), claudeTimeout}
+	return Claude{client: anthropic.NewClient(options...), timeout: claudeTimeout}
 }
 
 // ReadBrief implements Model.
@@ -52,7 +55,7 @@ func (c Claude) ReadBrief(ctx context.Context, brief string) ([]byte, error) {
 	}
 	slog.Info("Claude read a brief", "stop_reason", response.StopReason,
 		"input_tokens", response.Usage.InputTokens, "output_tokens", response.Usage.OutputTokens)
-	countTokens(readBriefCall, response.Usage.InputTokens, response.Usage.OutputTokens)
+	c.count(readBriefCall, response.Model, response.Usage.InputTokens, response.Usage.OutputTokens)
 	if err := checkStopReason(response.StopReason); err != nil {
 		return nil, err
 	}
@@ -76,14 +79,16 @@ func (c Claude) WriteContent(ctx context.Context, request ContentRequest) iter.S
 			contentInstructions(request.Channels), contentSchema(request.Channels), contentMessages(request)...))
 		defer stream.Close()
 
+		var model anthropic.Model
 		var stopReason anthropic.StopReason
 		// The answer tells its tokens at the beginning and once more, or several times,
 		// at the end. Each time they are the tokens so far.
 		var input, output int64
-		defer func() { countTokens(writeContentCall, input, output) }()
+		defer func() { c.count(writeContentCall, model, input, output) }()
 		for stream.Next() {
 			switch event := stream.Current().AsAny().(type) {
 			case anthropic.MessageStartEvent:
+				model = event.Message.Model
 				input, output = event.Message.Usage.InputTokens, event.Message.Usage.OutputTokens
 			case anthropic.ContentBlockDeltaEvent:
 				if text, ok := event.Delta.AsAny().(anthropic.TextDelta); ok && !yield(text.Text, nil) {
@@ -102,6 +107,13 @@ func (c Claude) WriteContent(ctx context.Context, request ContentRequest) iter.S
 		if err := checkStopReason(stopReason); err != nil {
 			yield("", err)
 		}
+	}
+}
+
+func (c Claude) count(call string, model anthropic.Model, input, output int64) {
+	countTokens(call, input, output)
+	if c.Used != nil && model != "" { // Without a model, there was no answer.
+		c.Used(string(model), input, output)
 	}
 }
 
@@ -129,7 +141,7 @@ func contentMessages(request ContentRequest) []anthropic.MessageParam {
 	if request.Rejected.Answer != "" {
 		messages = append(messages, anthropic.NewAssistantMessage(anthropic.NewTextBlock(request.Rejected.Answer)))
 	}
-	return append(messages, userMessage("This answer was rejected: "+request.Rejected.Reason+". Correct it and write all texts again."))
+	return append(messages, userMessage(fmt.Sprintf(correction, request.Rejected.Reason)))
 }
 
 func userMessage(text string) anthropic.MessageParam {

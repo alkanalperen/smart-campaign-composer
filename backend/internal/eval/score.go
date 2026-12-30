@@ -15,6 +15,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"smartcampaign/internal/contact"
+	"smartcampaign/internal/content"
 	"smartcampaign/internal/llm"
 	"smartcampaign/internal/segment"
 )
@@ -25,11 +26,12 @@ const (
 	outputPrice = 20.0 / 1e6
 )
 
-// Report says how well Claude read the samples.
+// Report says how well Claude read the samples and wrote texts for them.
 type Report struct {
 	HeldOut, Open Result
-	// Mistakes are those in the samples that are not held out.
+	// Mistakes and Texts are those of the samples that are not held out.
 	Mistakes []Mistake
+	Texts    []Written
 	Answers  []Answer
 }
 
@@ -39,6 +41,18 @@ type Result struct {
 	// TooMany counts the mistakes that would send messages to people whom the brief
 	// does not mean. They are worse than a campaign that stops without need.
 	TooMany int
+	// Texts counts the samples with texts, GoodTexts those without a mistake in them.
+	Texts, GoodTexts int
+}
+
+// Written is what Claude wrote for a sample.
+type Written struct {
+	Brief string
+	// Content is empty if Claude did not finish.
+	Content  content.Content
+	Mistakes []string
+	// SentBack is why the backend did not accept the first try, if it did not.
+	SentBack string
 }
 
 // Mistake is a sample that Claude read wrongly.
@@ -49,42 +63,88 @@ type Mistake struct {
 	TooMany int
 }
 
-// Score compares the answers with those that a person expects. A rule is right if it
-// has the expected conditions, however they are ordered. The addresses that it
-// reaches in the seed data show how bad a mistake is.
+// Score compares the answers with what a person expects. A rule is right if it has the
+// expected conditions, however they are ordered. The addresses that it reaches in the
+// seed data show how bad a mistake is. For the texts see checkTexts.
 func Score(ctx context.Context, pool *pgxpool.Pool, samples []Sample, answers []Answer) (Report, error) {
 	var report Report
+	all, err := questions(samples)
+	if err != nil {
+		return Report{}, err
+	}
 	// In one transaction, "the last 30 days" means the same for every rule.
-	err := pgx.BeginFunc(ctx, pool, func(tx pgx.Tx) error {
-		for _, sample := range samples {
-			i := slices.IndexFunc(answers, func(a Answer) bool { return a.Brief == sample.Brief })
-			if i < 0 {
-				return fmt.Errorf("there is no answer to the brief %q", sample.Brief)
+	err = pgx.BeginFunc(ctx, pool, func(tx pgx.Tx) error {
+		for _, q := range all {
+			answer, err := q.find(answers)
+			if err != nil {
+				return err
 			}
-			if answers[i].Prompt != llm.ReadingPrompt() {
-				return fmt.Errorf("the answer to the brief %q belongs to another prompt, so Claude has to be asked again", sample.Brief)
+			report.Answers = append(report.Answers, answer)
+			sample := samples[slices.IndexFunc(samples, func(s Sample) bool { return s.Brief == q.brief })]
+			if q.call == writeCall {
+				err = report.addTexts(sample, answer)
+			} else {
+				err = report.addRule(ctx, tx, sample, answer)
 			}
-			mistake, err := compare(ctx, tx, sample, answers[i])
 			if err != nil {
 				return fmt.Errorf("score the brief %q: %w", sample.Brief, err)
 			}
-			report.add(sample, answers[i], mistake)
 		}
 		return nil
 	})
 	return report, err
 }
 
-func (r *Report) add(sample Sample, answer Answer, mistake Mistake) {
-	r.Answers = append(r.Answers, answer)
-	result := &r.Open
-	if sample.HeldOut {
-		result = &r.HeldOut
+func (q question) find(answers []Answer) (Answer, error) {
+	if i := slices.IndexFunc(answers, q.answeredBy); i >= 0 {
+		return answers[i], nil
 	}
+	if slices.ContainsFunc(answers, func(a Answer) bool { return a.Brief == q.brief && a.Call == q.call }) {
+		return Answer{}, fmt.Errorf("the answer to the brief %q belongs to another prompt, so Claude has to be asked again", q.brief)
+	}
+	return Answer{}, fmt.Errorf("there is no answer to the brief %q", q.brief)
+}
+
+func (r *Report) result(sample Sample) *Result {
+	if sample.HeldOut {
+		return &r.HeldOut
+	}
+	return &r.Open
+}
+
+func (r *Report) addTexts(sample Sample, answer Answer) error {
+	written := Written{Brief: sample.Brief}
+	if answer.Rejected != nil {
+		written.SentBack = answer.Rejected.Reason
+	}
+	if answer.Error != "" {
+		written.Mistakes = []string{"no usable answer: " + answer.Error}
+	} else if err := json.Unmarshal(answer.Answer, &written.Content); err != nil {
+		return fmt.Errorf("read the texts: %w", err)
+	} else if written.Mistakes, err = checkTexts(sample, written.Content); err != nil {
+		return err
+	}
+	result := r.result(sample)
+	result.Texts++
+	if len(written.Mistakes) == 0 {
+		result.GoodTexts++
+	}
+	if !sample.HeldOut {
+		r.Texts = append(r.Texts, written)
+	}
+	return nil
+}
+
+func (r *Report) addRule(ctx context.Context, tx pgx.Tx, sample Sample, answer Answer) error {
+	mistake, err := compare(ctx, tx, sample, answer)
+	if err != nil {
+		return err
+	}
+	result := r.result(sample)
 	result.Total++
 	if mistake.Reason == "" {
 		result.Right++
-		return
+		return nil
 	}
 	if mistake.TooMany > 0 {
 		result.TooMany++
@@ -93,6 +153,7 @@ func (r *Report) add(sample Sample, answer Answer, mistake Mistake) {
 		mistake.Answer = answer
 		r.Mistakes = append(r.Mistakes, mistake)
 	}
+	return nil
 }
 
 // compare returns an empty mistake if the answer is right.
@@ -227,6 +288,42 @@ func (r Report) Tokens() (total struct{ Input, Output int64 }) {
 		total.Output += answer.OutputTokens
 	}
 	return total
+}
+
+// Calls is how often Claude was asked for the answers.
+func (r Report) Calls() int {
+	return len(r.Answers) + r.SentBack()
+}
+
+// TextCount is the number of samples that Claude wrote texts for.
+func (r Report) TextCount() int { return r.HeldOut.Texts + r.Open.Texts }
+
+// SentBack counts the texts that the backend did not accept at the first try.
+func (r Report) SentBack() (count int) {
+	for _, answer := range r.Answers {
+		if answer.Rejected != nil {
+			count++
+		}
+	}
+	return count
+}
+
+// Asked returns the day of the answers, or the first and the last one.
+func (r Report) Asked() string {
+	first, last := r.Answers[0].AskedAt, r.Answers[0].AskedAt
+	for _, answer := range r.Answers {
+		if answer.AskedAt.Before(first) {
+			first = answer.AskedAt
+		}
+		if answer.AskedAt.After(last) {
+			last = answer.AskedAt
+		}
+	}
+	const day = "2 January 2006"
+	if first.Format(day) == last.Format(day) {
+		return "on " + first.Format(day)
+	}
+	return "between " + first.Format(day) + " and " + last.Format(day)
 }
 
 // Dollars is what the answers cost.

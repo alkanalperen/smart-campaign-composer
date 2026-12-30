@@ -1,7 +1,7 @@
-// Command eval measures how well Claude reads briefs. `eval ask` writes the answers
-// of Claude to the sample briefs to the standard output. `eval score` reads them
-// from the standard input and writes a report. Scoring asks nobody, so a corrected
-// expectation costs nothing.
+// Command eval measures how well Claude reads briefs and writes texts. `eval ask`
+// reads the answers so far from the standard input, asks Claude for those that are
+// missing and writes all of them to the standard output. `eval score` reads them and
+// writes a report. Scoring asks nobody, so a corrected expectation costs nothing.
 package main
 
 import (
@@ -39,7 +39,11 @@ func run(ctx context.Context, args []string, in io.Reader, out io.Writer) error 
 		if apiKey == "" {
 			return errors.New("ANTHROPIC_API_KEY is not set, and the mock LLM would say nothing about Claude")
 		}
-		return eval.Ask(ctx, out, samples, apiKey)
+		known, err := eval.ReadAnswers(in)
+		if err != nil {
+			return err
+		}
+		return eval.Ask(ctx, out, samples, known, apiKey)
 	case "score":
 		answers, err := eval.ReadAnswers(in)
 		if err != nil {

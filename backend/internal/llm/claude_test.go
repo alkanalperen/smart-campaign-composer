@@ -370,6 +370,25 @@ func TestReadingPromptStaysTheSame(t *testing.T) {
 	}
 }
 
+// A prompt that changed without this value would keep the score of the old one.
+func TestEveryPromptHasItsOwnFingerprint(t *testing.T) {
+	sms, email := contact.SMS, contact.Email
+	seen := map[string]string{}
+	for name, value := range map[string]string{
+		"reading":              ReadingPrompt(),
+		"SMS":                  ContentPrompt([]contact.Channel{sms}),
+		"email":                ContentPrompt([]contact.Channel{email}),
+		"both":                 ContentPrompt([]contact.Channel{sms, email}),
+		"changed instructions": fingerprint(readingInstructions+" ", readingSchema),
+		"changed schema":       fingerprint(readingInstructions, contentSchema([]contact.Channel{sms})),
+	} {
+		if other, known := seen[value]; known {
+			t.Errorf("%s and %s have the same fingerprint", name, other)
+		}
+		seen[value] = name
+	}
+}
+
 func TestContentSchemaAsksOnlyForSelectedChannels(t *testing.T) {
 	tests := map[string][]contact.Channel{
 		`{"sms": {"type": "string"}}`: {contact.SMS},

@@ -21,27 +21,64 @@ func TestScoreOfExpectedAnswers(t *testing.T) {
 		t.Fatalf("load the seed data: %v", err)
 	}
 	t.Setenv("DATABASE_URL", dbtest.URL(t, pool))
+	answers := expectedAnswers(t)
+	var report strings.Builder
+
+	if err := run(t.Context(), []string{"score"}, strings.NewReader(answers), &report); err != nil {
+		t.Fatalf("run: %v", err)
+	}
+	for _, want := range []string{"**10 of 10**", "20 of 20", "None.", "**0 of 4**", "0 of 12"} {
+		if !strings.Contains(report.String(), want) {
+			t.Errorf("the report does not contain %q:\n%s", want, report.String())
+		}
+	}
+}
+
+// The answers were paid for. If all of them are there, asking again costs nothing.
+func TestAskGetsTheAnswersSoFar(t *testing.T) {
+	t.Setenv("ANTHROPIC_API_KEY", "key")
+	// Nothing may go to the real API, even if this test fails.
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	answers := expectedAnswers(t)
+	var out strings.Builder
+	if err := run(ctx, []string{"ask"}, strings.NewReader(answers), &out); err != nil {
+		t.Errorf("run: %v", err)
+	}
+	if got, want := strings.Count(out.String(), "\n"), strings.Count(answers, "\n"); got != want || want != 46 {
+		t.Errorf("%d answers came back, want %d", got, want)
+	}
+}
+
+// expectedAnswers returns an answer to every question, one per line. The rules are
+// right, and there are no texts.
+func expectedAnswers(t *testing.T) string {
+	t.Helper()
 	samples, err := eval.Samples()
 	if err != nil {
 		t.Fatalf("Samples: %v", err)
 	}
-	var answers, report strings.Builder
+	var answers strings.Builder
 	for _, sample := range samples {
 		line, err := json.Marshal(eval.Answer{Brief: sample.Brief, Answer: sample.Want, Prompt: llm.ReadingPrompt()})
 		if err != nil {
 			t.Fatalf("Marshal: %v", err)
 		}
 		answers.Write(append(line, '\n'))
-	}
-
-	if err := run(t.Context(), []string{"score"}, strings.NewReader(answers.String()), &report); err != nil {
-		t.Fatalf("run: %v", err)
-	}
-	for _, want := range []string{"**10 of 10**", "20 of 20", "None."} {
-		if !strings.Contains(report.String(), want) {
-			t.Errorf("the report does not contain %q:\n%s", want, report.String())
+		if sample.Texts != nil {
+			want, err := llm.ParseReading(sample.Want)
+			if err != nil {
+				t.Fatalf("ParseReading: %v", err)
+			}
+			// Nobody can expect a certain text, so these are all wrong.
+			line, err := json.Marshal(eval.Answer{Brief: sample.Brief, Call: "write", Error: "none", Prompt: llm.ContentPrompt(want.Channels)})
+			if err != nil {
+				t.Fatalf("Marshal: %v", err)
+			}
+			answers.Write(append(line, '\n'))
 		}
 	}
+	return answers.String()
 }
 
 // Measured without a key, the mock LLM would get a score, and nobody could tell it

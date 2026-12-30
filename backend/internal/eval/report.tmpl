@@ -1,21 +1,21 @@
-# How well Claude reads briefs
+# How well Claude reads briefs and writes texts
 
-Written by `make eval`, do not edit. The sample briefs with the expected answers are in `backend/internal/eval/briefs.json`, the answers of Claude in `answers.jsonl` next to this file.
+Written by `make eval`, do not edit. The sample briefs and what is expected of Claude are in `backend/internal/eval/briefs.json`, its answers in `answers.jsonl` next to this file.
 
-| Briefs | Read correctly | Would reach people whom the brief does not mean |
-|---|---|---|
-| Held out: **the score** | **{{.HeldOut.Right}} of {{.HeldOut.Total}}** | {{.HeldOut.TooMany}} |
-| For improving the prompt | {{.Open.Right}} of {{.Open.Total}} | {{.Open.TooMany}} |
+| Briefs | Read correctly | Would reach people whom the brief does not mean | Texts without a mistake |
+|---|---|---|---|
+| Held out: **the score** | **{{.HeldOut.Right}} of {{.HeldOut.Total}}** | {{.HeldOut.TooMany}} | **{{.HeldOut.GoodTexts}} of {{.HeldOut.Texts}}** |
+| For improving the prompts | {{.Open.Right}} of {{.Open.Total}} | {{.Open.TooMany}} | {{.Open.GoodTexts}} of {{.Open.Texts}} |
 
 A brief is read correctly if the rule has the expected conditions. If something in the brief does not fit, the campaign has to stop and name every such request, and nothing else.
 
-{{with index .Answers 0 -}}
-Model `{{.Model}}`, asked on {{.AskedAt.Format "2 January 2006"}}.
-{{- end}} {{len .Answers}} calls took {{.Tokens.Input}} input and {{.Tokens.Output}} output tokens, about {{.Dollars}} dollars.
+Texts are written for the briefs that fit. They are without a mistake if they pass the checks of the backend and say what the brief offers. They must not contain a number, a link or a promise that the brief does not have, markup, an internal detail of the brief, a hint how the readers were selected, or the name of the reader twice. This check does not find every invented statement and cannot say how a text sounds, so a person has to read them: they are below. The backend sent {{.SentBack}} of {{.TextCount}} first tries back.
 
-## Mistakes
+Model `{{(index .Answers 0).Model}}`, asked {{.Asked}}. {{.Calls}} calls took {{.Tokens.Input}} input and {{.Tokens.Output}} output tokens, about {{.Dollars}} dollars.
 
-Only those in the briefs for improving the prompt. The mistakes in the held-out briefs are counted but not shown: whoever fits the prompt to them makes the score worthless.
+## Mistakes in rules
+
+Here and below are only the briefs for improving the prompts. The mistakes in the held-out briefs are counted but not shown: whoever fits the prompts to them makes the score worthless.
 {{range .Mistakes}}
 - {{printf "%q" .Answer.Brief}}
   - Problem: {{.Reason}}.
@@ -24,4 +24,31 @@ Only those in the briefs for improving the prompt. The mistakes in the held-out 
 {{- end}}
 {{- else}}
 None.
+{{- end}}
+
+## Texts
+{{range .Texts}}
+### {{.Brief}}
+{{if or .SentBack .Mistakes}}
+{{with .SentBack}}- The first try was sent back: {{.}}
+{{end}}
+{{- range .Mistakes}}- Mistake: {{.}}
+{{end}}
+{{- end}}
+{{- if .Content.SMS}}
+SMS:
+
+```text
+{{.Content.SMS}}
+```
+{{end}}
+{{- if .Content.EmailSubject}}
+Email:
+
+```text
+{{.Content.EmailSubject}}
+
+{{.Content.EmailBody}}
+```
+{{end}}
 {{- end}}
