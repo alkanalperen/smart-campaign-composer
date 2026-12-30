@@ -89,7 +89,7 @@ Key technical decisions, why they were made, the alternatives considered, and wh
 
 ## 8. The rate limit is kept as time slots in Postgres
 
-**Decision:** Each channel has a single row that holds the next free send time. With an atomic `UPDATE`, a worker takes the next slot, waits until then and sends. Every provider request takes a slot, retries included. The target rate is 95 messages per second per channel; two slots are about 10.5 ms apart.
+**Decision:** Each channel has a single row that holds the next free send time. With an atomic `UPDATE`, a worker takes the next slot, waits until then and sends. Every provider request takes a slot, retries included. The target rate is 95 messages per second per channel; two slots are about 10.5 ms apart. In each worker only one message per channel waits for its slot at a time. If all of them did, a worker that stalls for a moment would send up to 20 messages at once afterwards.
 
 **Why:** Sends are evenly spaced, and the limit holds regardless of the number of workers. The shared counter needs no extra component; Postgres is enough.
 
@@ -101,7 +101,7 @@ Key technical decisions, why they were made, the alternatives considered, and wh
 
 ## 9. `429` pauses the channel and does not use up an attempt
 
-**Decision:** When the provider returns `429`, the channel's next slot moves forward by `Retry-After` and all workers wait. Workers that already hold a slot also check for the pause before sending. A message that gets `429` only waits; its remaining attempts do not go down. To prevent endless waiting, a message lives for 1 hour after approval; when that runs out it becomes `failed`, or `unknown` if an earlier attempt was uncertain. `Retry-After` is read both as seconds and as an HTTP date. The mock provider produces `429` as busy windows of a few seconds, not randomly one by one.
+**Decision:** When the provider returns `429`, the channel pauses for `Retry-After` and all workers wait. Workers that already hold a slot also check for the pause before sending. A message that gets `429` only waits; its remaining attempts do not go down. To prevent endless waiting, a message lives for 1 hour after approval; when that runs out it becomes `failed`, or `unknown` if an earlier attempt was uncertain. `Retry-After` is read both as seconds and as an HTTP date; the date is compared with the clock of the provider. Without a usable header the pause is one second, and no pause is longer than an hour. The mock provider produces `429` as busy windows of a few seconds, not randomly one by one.
 
 **Why:** `429` is the provider saying "slow down"; it is addressed to the channel, not to a single message. The message itself is not at fault, so no attempt is used up.
 
@@ -109,7 +109,7 @@ Key technical decisions, why they were made, the alternatives considered, and wh
 - Hold back only the message that got `429`: keeps the speed, but if the provider is really busy, the next messages get `429` too.
 - Pause the channel after three `429` in a row: more balanced, but needs extra state and tests.
 
-**Cost:** A single wrong `429` holds up the whole channel.
+**Cost:** A single wrong `429` holds up the whole channel, for an hour at worst. Messages that were approved before it are too old by then and become `failed`. At 95 messages per second, an hour is enough for about 340,000 messages per channel; a larger campaign would not get through.
 
 ## 10. River is used for the queue
 

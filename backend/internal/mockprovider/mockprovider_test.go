@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 const (
@@ -81,6 +82,23 @@ func TestProviderFails(t *testing.T) {
 				t.Errorf("delivered = %v, want %v", delivered, tt.wantDelivered)
 			}
 		})
+	}
+}
+
+func TestBusyProviderSaysHowLong(t *testing.T) {
+	provider := New(always(Behavior{Failure: Busy, BusyFor: 1500 * time.Millisecond}))
+	before := time.Now()
+	seconds, date := call(provider.Handler(), http.MethodPost, "a", first), call(provider.Handler(), http.MethodPost, "a", first)
+
+	if seconds.Code != http.StatusTooManyRequests || seconds.Header().Get("Retry-After") != "2" {
+		t.Errorf("answer = %d, Retry-After = %q, want 429 and 2", seconds.Code, seconds.Header().Get("Retry-After"))
+	}
+	until, err := http.ParseTime(date.Header().Get("Retry-After"))
+	if wait := until.Sub(before); err != nil || wait < 1500*time.Millisecond || wait > 3*time.Second {
+		t.Errorf("Retry-After = %q, want a date in about 2 seconds, %v", date.Header().Get("Retry-After"), err)
+	}
+	if got := provider.Messages(); len(got) != 0 {
+		t.Errorf("messages = %+v, want none", got)
 	}
 }
 

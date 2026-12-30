@@ -10,6 +10,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"strconv"
 	"time"
 
 	"smartcampaign/internal/contact"
@@ -21,6 +22,12 @@ const (
 	// connectTimeout is shorter, so a provider that nobody can reach is not mistaken
 	// for one that does not answer.
 	connectTimeout = 5 * time.Second
+
+	// defaultRetryAfter is for a 429 that does not say how long to wait. No answer
+	// makes us wait longer than maxRetryAfter: a wrong one would stop the channel for
+	// good.
+	defaultRetryAfter = time.Second
+	maxRetryAfter     = time.Hour
 
 	// Go keeps only two idle connections per host by default. The workers send
 	// more messages than that at the same time.
@@ -35,6 +42,18 @@ var (
 	// may do so later.
 	ErrNotTaken = errors.New("provider did not take the message")
 )
+
+// BusyError is an ErrNotTaken with a time: the provider gets too many messages.
+type BusyError struct {
+	// RetryAfter is how long the provider wants to be left alone.
+	RetryAfter time.Duration
+}
+
+func (e *BusyError) Error() string {
+	return fmt.Sprintf("provider answered 429 Too Many Requests, busy for %s", e.RetryAfter)
+}
+
+func (e *BusyError) Unwrap() error { return ErrNotTaken }
 
 // Message is a message as the provider takes it.
 type Message struct {
@@ -103,10 +122,30 @@ func (c *Client) Send(ctx context.Context, message Message) error {
 	case code == http.StatusAccepted:
 		return nil
 	case code == http.StatusTooManyRequests:
-		return fmt.Errorf("%w: %s", ErrNotTaken, response.Status)
+		return &BusyError{retryAfter(response.Header)}
 	case code >= 400 && code < 500:
 		return fmt.Errorf("%w: %s", ErrRefused, response.Status)
 	default:
 		return fmt.Errorf("provider answered %s", response.Status)
 	}
+}
+
+// retryAfter reads the Retry-After header, which holds either seconds or a date.
+func retryAfter(header http.Header) time.Duration {
+	value := header.Get("Retry-After")
+	var wait time.Duration
+	if seconds, err := strconv.Atoi(value); err == nil {
+		wait = time.Duration(min(max(seconds, 0), int(maxRetryAfter.Seconds()))) * time.Second
+	} else if until, err := http.ParseTime(value); err == nil {
+		// Our clock may differ from that of the provider.
+		now, err := http.ParseTime(header.Get("Date"))
+		if err != nil {
+			now = time.Now()
+		}
+		wait = until.Sub(now)
+	}
+	if wait <= 0 {
+		return defaultRetryAfter
+	}
+	return min(wait, maxRetryAfter)
 }

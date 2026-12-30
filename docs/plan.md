@@ -31,7 +31,7 @@ Each step is a small diff with its own test. Once the diff has been read and app
 **28-29 December**
 - [x] 10. Single send: double approval, 3 workers, a worker that crashes mid-send, user records that share an address.
 - [x] 11. Dropped connection and 5xx: retry with the same key, `unknown`.
-- [ ] 12. Rate limit and `429`: 95/s per channel across 3 workers combined, `Retry-After` in two formats.
+- [x] 12. Rate limit and `429`: 95/s per channel across 3 workers combined, `Retry-After` in two formats.
 - [ ] 13. Withdrawn consent: while waiting for the rate limit and between two attempts.
 - [ ] 14. Bad LLM output and prompt injection samples.
 

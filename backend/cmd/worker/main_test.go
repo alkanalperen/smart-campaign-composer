@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"os/exec"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -190,6 +191,100 @@ func TestFailuresOfTheProviderCauseNoSecondMessage(t *testing.T) {
 	}
 }
 
+// Each of the three workers could keep the limit alone and still break it together
+// with the others: they would send 285 messages per second. This test does not run
+// in parallel with the others, because it measures times. A loaded machine still
+// lets some messages arrive closer together than they were sent, so the busiest
+// second may exceed the limit by a little. TestWorkersShareTheSlots is exact.
+func TestWorkersKeepTheRateLimitTogether(t *testing.T) {
+	const allowed, tolerated = 100, 110 // Messages per second and channel.
+
+	b := newBackend(t, reliable)
+	campaign := b.createCampaign(t)
+	if response := b.approve(campaign); response.Code != http.StatusNoContent {
+		t.Fatalf("approve: %d %s", response.Code, response.Body)
+	}
+	workers := b.startWorkers(t, 3)
+	b.waitUntilSent(t, campaign)
+
+	for _, channel := range []contact.Channel{contact.SMS, contact.Email} {
+		arrivals := b.arrivals[channel]
+		slices.SortFunc(arrivals, time.Time.Compare)
+		busiest := 0
+		for i, first := range arrivals {
+			end, _ := slices.BinarySearchFunc(arrivals, first.Add(time.Second), time.Time.Compare)
+			busiest = max(busiest, end-i)
+		}
+		last := len(arrivals) - 1
+		average := float64(last) / arrivals[last].Sub(arrivals[0]).Seconds()
+		t.Logf("%s: %d in the busiest second, %.1f on average", channel, busiest, average)
+		if busiest > tolerated {
+			t.Errorf("%s: %d messages in the busiest second, want at most %d", channel, busiest, tolerated)
+		}
+		// How far the average stays below the limit depends on the machine.
+		if average > allowed {
+			t.Errorf("%s: %.1f messages per second on average, want at most %d", channel, average, allowed)
+		}
+	}
+	for _, worker := range workers {
+		stop(t, worker)
+	}
+}
+
+// All workers leave a busy channel alone, not only the one that got the 429. The
+// other channel goes on, and waiting costs no attempt.
+func TestBusyProviderPausesOneChannel(t *testing.T) {
+	t.Parallel()
+	const pause = 2 * time.Second
+
+	var mu sync.Mutex
+	var texts, refused int
+	var busyUntil time.Time
+	b := newBackend(t, func(m mockprovider.Message) (behavior mockprovider.Behavior) {
+		if m.Channel != contact.SMS {
+			return behavior
+		}
+		mu.Lock()
+		defer mu.Unlock()
+		if texts++; texts == 50 {
+			busyUntil = time.Now().Add(pause)
+		}
+		if left := time.Until(busyUntil); left > 0 {
+			refused++
+			behavior = mockprovider.Behavior{Failure: mockprovider.Busy, BusyFor: left}
+		}
+		return behavior
+	})
+	campaign := b.createCampaign(t)
+	if response := b.approve(campaign); response.Code != http.StatusNoContent {
+		t.Fatalf("approve: %d %s", response.Code, response.Body)
+	}
+	workers := b.startWorkers(t, 3)
+	b.waitUntilSent(t, campaign)
+
+	b.checkOneMessagePerAddress(t, campaign)
+	// Requests that were already on their way get a 429 as well.
+	if refused == 0 || refused > 20 {
+		t.Errorf("%d requests during the pause, want only a few", refused)
+	}
+	emails := 0
+	for _, arrival := range b.arrivals[contact.Email] {
+		if arrival.After(busyUntil.Add(-pause)) && arrival.Before(busyUntil) {
+			emails++
+		}
+	}
+	if emails < 100 {
+		t.Errorf("only %d emails were sent while the other channel was paused", emails)
+	}
+	var repeated int
+	if err := b.pool.QueryRow(t.Context(), "select count(*) from river_job where attempt > 1").Scan(&repeated); err != nil || repeated > 0 {
+		t.Errorf("%d messages lost an attempt, %v", repeated, err)
+	}
+	for _, worker := range workers {
+		stop(t, worker)
+	}
+}
+
 func reliable(mockprovider.Message) mockprovider.Behavior {
 	return mockprovider.Behavior{Latency: time.Millisecond}
 }
@@ -201,6 +296,9 @@ type backend struct {
 	api      http.Handler
 	received *mockprovider.Provider
 	requests atomic.Int64
+
+	mu       sync.Mutex
+	arrivals map[contact.Channel][]time.Time // The times of all requests.
 }
 
 func newBackend(t *testing.T, behave func(mockprovider.Message) mockprovider.Behavior) *backend {
@@ -217,6 +315,7 @@ func newBackend(t *testing.T, behave func(mockprovider.Message) mockprovider.Beh
 		pool:     pool,
 		api:      api.New(pool, queue, llm.Mock{}, nil),
 		received: mockprovider.New(behave),
+		arrivals: map[contact.Channel][]time.Time{},
 	}
 }
 
@@ -233,6 +332,7 @@ func (b *backend) startWorkers(t *testing.T, count int) []*exec.Cmd {
 		var first sync.Once
 		provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			b.requests.Add(1)
+			arrival := time.Now()
 			first.Do(func() {
 				if missing.Add(-1) == 0 {
 					close(complete)
@@ -241,6 +341,11 @@ func (b *backend) startWorkers(t *testing.T, count int) []*exec.Cmd {
 			// The server notices a lost connection only after the body was read.
 			body, _ := io.ReadAll(r.Body)
 			r.Body = io.NopCloser(bytes.NewReader(body))
+			var message mockprovider.Message
+			_ = json.Unmarshal(body, &message)
+			b.mu.Lock()
+			b.arrivals[message.Channel] = append(b.arrivals[message.Channel], arrival)
+			b.mu.Unlock()
 			select {
 			case <-complete:
 				b.received.Handler().ServeHTTP(w, r)

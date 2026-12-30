@@ -34,6 +34,10 @@ const (
 	// more of them, so after a crash in the last attempt there is still a run that
 	// writes down the result.
 	maxAttempts = 5
+
+	// lifetime is how long after the approval a message is still sent. Waiting for a
+	// busy provider costs no attempt, so without this limit it could go on forever.
+	lifetime = time.Hour
 )
 
 // Provider delivers messages. Repeating a message with the same key must not
@@ -47,7 +51,7 @@ type Provider interface {
 // at the same time.
 func Run(ctx context.Context, pool *pgxpool.Pool, p Provider) error {
 	workers := river.NewWorkers()
-	river.AddWorker(workers, &worker{pool: pool, provider: p})
+	river.AddWorker(workers, newWorker(pool, p))
 
 	client, err := river.NewClient(riverpgxv5.New(pool), &river.Config{
 		Workers: workers,
@@ -74,10 +78,20 @@ type worker struct {
 	river.WorkerDefaults[sendJob]
 	pool     *pgxpool.Pool
 	provider Provider
+	turns    map[contact.Channel]chan struct{} // See waitForSlot.
+}
+
+func newWorker(pool *pgxpool.Pool, p Provider) *worker {
+	return &worker{pool: pool, provider: p, turns: map[contact.Channel]chan struct{}{
+		contact.SMS:   make(chan struct{}, 1),
+		contact.Email: make(chan struct{}, 1),
+	}}
 }
 
 // Work sends one message. If it returns an error, the queue calls it again later
-// for the same message, which is then sent with the same key.
+// for the same message, which is then sent with the same key. A pause of the
+// provider is no failure: river.JobSnooze gives the message back without counting
+// the attempt.
 func (w *worker) Work(ctx context.Context, job *river.Job[sendJob]) error {
 	message := provider.Message{Key: job.Args.Key}
 	var pending, maybeDelivered bool
@@ -92,22 +106,40 @@ func (w *worker) Work(ctx context.Context, job *river.Job[sendJob]) error {
 		// An earlier attempt finished the message but could not finish the job.
 		return nil
 	}
-	if job.Attempt > maxAttempts {
+	timeLeft := time.Until(job.CreatedAt.Add(lifetime))
+	if job.Attempt > maxAttempts || timeLeft <= 0 {
+		slog.Warn("gave up on a message", "key", message.Key, "attempt", job.Attempt, "time_left", timeLeft)
 		return w.finish(ctx, message, notSent("failed", maybeDelivered))
 	}
 
+	pause, err := w.waitForSlot(ctx, message.Channel)
+	if err != nil {
+		return err
+	}
+	if pause > 0 {
+		return river.JobSnooze(min(pause, timeLeft))
+	}
 	// This has to stay the last step before the request (decision 7).
-	consent, err := w.prepare(ctx, message)
+	consent, pause, err := w.prepare(ctx, message)
 	if err != nil {
 		return err
 	}
 	if !consent {
 		return w.finish(ctx, message, notSent("skipped", maybeDelivered))
 	}
+	if pause > 0 {
+		return river.JobSnooze(min(pause, timeLeft))
+	}
 
 	err = w.provider.Send(ctx, message)
 	if err == nil {
 		return w.finish(ctx, message, "sent")
+	}
+	var busy *provider.BusyError
+	if errors.As(err, &busy) {
+		if err := w.pauseChannel(ctx, message.Channel, busy.RetryAfter); err != nil {
+			return err
+		}
 	}
 	refused := errors.Is(err, provider.ErrRefused)
 	if refused || errors.Is(err, provider.ErrNotTaken) {
@@ -117,6 +149,9 @@ func (w *worker) Work(ctx context.Context, job *river.Job[sendJob]) error {
 		}
 	} else {
 		maybeDelivered = true
+	}
+	if busy != nil {
+		return river.JobSnooze(min(busy.RetryAfter, timeLeft))
 	}
 	if refused || job.Attempt == maxAttempts {
 		slog.Warn("gave up on a message", "key", message.Key, "error", err)
@@ -134,22 +169,28 @@ func notSent(status string, maybeDelivered bool) string {
 	return status
 }
 
-// prepare reports whether every user with the address agrees to the channel. If
-// they do, it also notes that the message may be delivered from now on: a worker
-// that crashes during the request cannot do that any more.
-func (w *worker) prepare(ctx context.Context, message provider.Message) (consent bool, err error) {
+// prepare reports whether every user with the address agrees to the channel, and how
+// long the channel is paused: the provider may have asked for that while the message
+// waited for its slot. If nothing stands in the way, prepare also notes that the
+// message may be delivered from now on, because a worker that crashes during the
+// request cannot do that any more.
+func (w *worker) prepare(ctx context.Context, message provider.Message) (consent bool, pause time.Duration, err error) {
 	err = w.pool.QueryRow(ctx, `
 		with everyone as (
 			select coalesce(bool_and(consent), false) as consent
 			from contacts where channel = $2 and address = $3
+		), slots as (
+			select greatest(paused_until - clock_timestamp(), interval '0') as pause
+			from send_slots where channel = $2
 		)
-		update messages set maybe_delivered = maybe_delivered or everyone.consent
-		from everyone where idempotency_key = $1
-		returning everyone.consent`, message.Key, message.Channel, message.To).Scan(&consent)
+		update messages
+		set maybe_delivered = maybe_delivered or (everyone.consent and slots.pause = interval '0')
+		from everyone, slots where idempotency_key = $1
+		returning everyone.consent, slots.pause`, message.Key, message.Channel, message.To).Scan(&consent, &pause)
 	if err != nil {
-		return false, fmt.Errorf("check consent for message %s: %w", message.Key, err)
+		return false, 0, fmt.Errorf("prepare message %s: %w", message.Key, err)
 	}
-	return consent, nil
+	return consent, pause, nil
 }
 
 func (w *worker) setMaybeDelivered(ctx context.Context, message provider.Message, maybe bool) error {

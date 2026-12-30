@@ -5,6 +5,7 @@ package mockprovider
 import (
 	"encoding/json/v2"
 	"net/http"
+	"strconv"
 	"sync"
 	"time"
 
@@ -27,6 +28,7 @@ type Message struct {
 type Behavior struct {
 	Latency time.Duration
 	Failure Failure
+	BusyFor time.Duration // Used by Busy.
 }
 
 // Failure is what goes wrong with a request.
@@ -38,6 +40,8 @@ const (
 	ServerError
 	// LostAnswer takes the message, but the connection breaks before the answer.
 	LostAnswer
+	// Busy answers with 429 and does not take the message.
+	Busy
 )
 
 // Provider accepts messages over HTTP.
@@ -47,6 +51,7 @@ type Provider struct {
 	mu       sync.Mutex
 	known    map[string]bool
 	messages []Message
+	busy     int // How often the provider was busy.
 }
 
 // New returns a provider that treats each request as behave says.
@@ -90,8 +95,13 @@ func (p *Provider) accept(w http.ResponseWriter, r *http.Request) {
 	case <-r.Context().Done():
 		return
 	}
-	if behavior.Failure == ServerError {
+	switch behavior.Failure {
+	case ServerError:
 		http.Error(w, "try again later", http.StatusServiceUnavailable)
+		return
+	case Busy:
+		w.Header().Set("Retry-After", p.retryAfter(behavior.BusyFor))
+		http.Error(w, "too many messages", http.StatusTooManyRequests)
 		return
 	}
 	p.deliver(message)
@@ -99,6 +109,18 @@ func (p *Provider) accept(w http.ResponseWriter, r *http.Request) {
 		panic(http.ErrAbortHandler) // Closes the connection without an answer.
 	}
 	w.WriteHeader(http.StatusAccepted)
+}
+
+// retryAfter uses both formats of the header in turn: seconds and a date. Neither
+// knows fractions of a second, so both are rounded up.
+func (p *Provider) retryAfter(wait time.Duration) string {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.busy++
+	if p.busy%2 == 0 {
+		return time.Now().Add(wait + time.Second - 1).UTC().Truncate(time.Second).Format(http.TimeFormat)
+	}
+	return strconv.Itoa(int((wait + time.Second - 1) / time.Second))
 }
 
 // deliver ignores a key that it knows. The sender gets the same answer as the first

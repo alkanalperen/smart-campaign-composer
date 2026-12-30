@@ -391,8 +391,13 @@ func (f *fakeProvider) Send(_ context.Context, message provider.Message) error {
 
 func work(t *testing.T, pool *pgxpool.Pool, p Provider, key string, attempt int) error {
 	t.Helper()
-	w := &worker{pool: pool, provider: p}
-	return w.Work(t.Context(), &river.Job[sendJob]{JobRow: &rivertype.JobRow{Attempt: attempt}, Args: sendJob{key}})
+	return workJob(t, pool, p, key, attempt, time.Now())
+}
+
+func workJob(t *testing.T, pool *pgxpool.Pool, p Provider, key string, attempt int, approvedAt time.Time) error {
+	t.Helper()
+	row := &rivertype.JobRow{Attempt: attempt, CreatedAt: approvedAt}
+	return newWorker(pool, p).Work(t.Context(), &river.Job[sendJob]{JobRow: row, Args: sendJob{key}})
 }
 
 func maybeDelivered(t *testing.T, pool *pgxpool.Pool, key string) (maybe bool) {

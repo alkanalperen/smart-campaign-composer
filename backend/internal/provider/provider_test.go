@@ -61,6 +61,55 @@ func TestSendReportsOtherAnswers(t *testing.T) {
 	}
 }
 
+func TestSendReadsRetryAfter(t *testing.T) {
+	// The clock of this provider is a day behind. Only the difference counts.
+	now := time.Now().Add(-24 * time.Hour).UTC().Truncate(time.Second)
+	for name, tt := range map[string]struct {
+		header string
+		want   time.Duration
+	}{
+		"far below zero":      {"-10000000000", time.Second},
+		"seconds":             {"7", 7 * time.Second},
+		"a date":              {now.Add(7 * time.Second).Format(http.TimeFormat), 7 * time.Second},
+		"no header":           {"", time.Second},
+		"neither":             {"soon", time.Second},
+		"zero":                {"0", time.Second},
+		"negative":            {"-5", time.Second},
+		"a date in the past":  {now.Add(-time.Minute).Format(http.TimeFormat), time.Second},
+		"too many seconds":    {"9000000000", time.Hour},
+		"a date far too late": {"Fri, 01 Jan 2100 00:00:00 GMT", time.Hour},
+	} {
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Date", now.Format(http.TimeFormat))
+			if tt.header != "" {
+				w.Header().Set("Retry-After", tt.header)
+			}
+			w.WriteHeader(http.StatusTooManyRequests)
+		}))
+		err := newClient(t, server.URL).Send(t.Context(), message)
+		server.Close()
+		var busy *BusyError
+		if !errors.As(err, &busy) || busy.RetryAfter != tt.want {
+			t.Errorf("%s: Send returned %v, want busy for %v", name, err, tt.want)
+		}
+	}
+}
+
+// An answer does not have to carry a date. Then only our own clock is left.
+func TestSendReadsRetryAfterWithoutDate(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header()["Date"] = nil
+		w.Header().Set("Retry-After", time.Now().Add(time.Minute).UTC().Format(http.TimeFormat))
+		w.WriteHeader(http.StatusTooManyRequests)
+	}))
+	defer server.Close()
+	err := newClient(t, server.URL).Send(t.Context(), message)
+	var busy *BusyError
+	if !errors.As(err, &busy) || busy.RetryAfter < 50*time.Second || busy.RetryAfter > time.Minute {
+		t.Errorf("Send returned %v, want busy for about a minute", err)
+	}
+}
+
 // Without a connection, the provider cannot have taken the message.
 func TestSendReportsMissingProvider(t *testing.T) {
 	server := httptest.NewServer(nil)
