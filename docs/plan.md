@@ -40,8 +40,8 @@ Each step is a small diff with its own test. Once the diff has been read and app
 **30 December**
 - [x] 15. Metrics and health check endpoints.
 - [x] 16. Tuning: for the remaining time. After every 5 rounds, score and cost are reviewed to decide whether to continue.
-- [ ] 17. Final check of `README.md`, `DECISIONS.md` and `CLAUDE.md`; trial installation in a clean copy.
-- [ ] 18. Mask and add the session logs, make the repository public, delivery email.
+- [x] 17. Final check of `README.md`, `DECISIONS.md` and `CLAUDE.md`; trial installation in a clean copy.
+- [ ] 18. `/code-review high` on the commits since `37a0c58`, mask and add the session logs, delivery email. The repository is already public.
 
 The morning of 31 December is a buffer.
 

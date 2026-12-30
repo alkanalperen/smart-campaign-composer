@@ -4,7 +4,7 @@ An application that turns a marketer's brief into an audience rule and SMS/email
 
 ## Commands
 
-- `make up`: builds and starts all services. The interface is at http://localhost:8080.
+- `make up`: builds and starts all services. The interface is at http://localhost:8080. With an API key in `.env`, every campaign asks Claude, which costs money; without one, the mock LLM answers.
 - `make down`: stops the services. Database data is kept.
 - `make test`: runs all tests in Docker. The machine needs neither Go nor Node.
 - `make eval`: lets the real Claude read the sample briefs and write texts for those that fit, and writes the score to `docs/eval/report.md`. It asks only for answers that are missing in `docs/eval/answers.jsonl` or belong to an older prompt. Needs an API key in `.env`; all answers together cost about 0.60 dollars, so ask the developer first.
@@ -16,7 +16,7 @@ An application that turns a marketer's brief into an audience rule and SMS/email
 - `/healthz` on the API, the workers and the mock provider, `/metrics` on the API and the workers. A metric is defined in the package that measures it; `internal/metrics` only serves them.
 - `frontend/`: Vue 3 and TypeScript. nginx serves the interface and forwards API requests to the `api` service.
 - `e2e/`: one browser test with Playwright, from the brief to the finished dashboard.
-- `docker-compose.yml` defines the application, `docker-compose.test.yml` only the environment of `make test` and `make eval`. That one reuses the services of the application for the browser test.
+- `docker-compose.yml` defines the application, `docker-compose.test.yml` only the environment of `make test`, `make eval` and `make score`. That one reuses the services of the application for the browser test.
 - `.github/workflows/test.yml` runs `make test` on GitHub on every push.
 
 ## Before every commit
