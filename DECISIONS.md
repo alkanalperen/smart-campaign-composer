@@ -77,7 +77,7 @@ Key technical decisions, why they were made, the alternatives considered, and wh
 
 ## 7. Consent is checked on every attempt, right before the request
 
-**Decision:** The worker first takes a send slot from the rate limit, then checks consent for the address (decision 11), then sends the request. The check is repeated on every retry. For this reason the HTTP client must not repeat a request by itself, which Go does by default when a request with an idempotency key loses its connection. Without consent the message becomes `skipped` and does not go to the provider. `skipped` is final; the message is not sent even if consent is given again. Consent is changed through a single endpoint per user and channel. If consent is withdrawn while the outcome of the first attempt is uncertain, the message is not retried and becomes `unknown`, because the first attempt may have arrived.
+**Decision:** The worker first takes a send slot from the rate limit, then checks consent for the address (decision 11), then sends the request. The check is repeated on every retry. For this reason the HTTP client must not repeat a request by itself, which Go does by default when a request with an idempotency key loses its connection. Without consent the message becomes `skipped` and does not go to the provider. `skipped` is final; the message is not sent even if consent is given again. Consent is changed through a single endpoint per user and channel, `PUT /api/users/{id}/consents/{channel}`. If consent is withdrawn while the outcome of the first attempt is uncertain, the message is not retried and becomes `unknown`, because the first attempt may have arrived.
 
 **Why:** Waiting for the rate limit or for `Retry-After` can take seconds. A check made before the wait misses consent that is withdrawn in the meantime.
 
@@ -85,7 +85,7 @@ Key technical decisions, why they were made, the alternatives considered, and wh
 - Lock the consent row until the request ends: closes the gap, but keeps a transaction open for every send. If the provider takes 2 seconds, 200 messages per second need about 400 open transactions, and the request to withdraw consent waits as well.
 - Check consent only when taking the message from the queue: the simplest, but misses consent withdrawn during waits and retries.
 
-**Cost:** A gap of milliseconds remains between the check and the request. Consent withdrawn in that gap does not stop that message.
+**Cost:** A gap of milliseconds remains between the check and the request, or of up to 5 seconds if a new connection to the provider has to be opened. Consent withdrawn in that gap does not stop that message.
 
 ## 8. The rate limit is kept as time slots in Postgres
 

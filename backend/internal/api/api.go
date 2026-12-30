@@ -8,11 +8,13 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"strconv"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"smartcampaign/internal/campaign"
+	"smartcampaign/internal/contact"
 	"smartcampaign/internal/content"
 	"smartcampaign/internal/llm"
 	"smartcampaign/internal/sending"
@@ -45,6 +47,7 @@ func New(pool *pgxpool.Pool, queue *sending.Queue, model llm.Model, stopping <-c
 	mux.HandleFunc("PUT /api/campaigns/{id}/content", s.saveContent)
 	mux.HandleFunc("POST /api/campaigns/{id}/approval", s.approve)
 	mux.HandleFunc("GET /api/campaigns/{id}/progress", s.progress)
+	mux.HandleFunc("PUT /api/users/{id}/consents/{channel}", s.setConsent)
 	return mux
 }
 
@@ -175,6 +178,33 @@ func (s server) progress(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+// setConsent records whether a user agrees to a channel. It is the only way to
+// change that (decision 7).
+func (s server) setConsent(w http.ResponseWriter, r *http.Request) {
+	var request struct {
+		// A pointer, because a missing answer is not a refusal.
+		Consent *bool `json:"consent"`
+	}
+	err := json.UnmarshalRead(http.MaxBytesReader(w, r.Body, maxBodyBytes), &request)
+	if err != nil || request.Consent == nil {
+		respondError(w, http.StatusBadRequest, "invalid_request")
+		return
+	}
+	userID, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil {
+		respondError(w, http.StatusNotFound, "not_found")
+		return
+	}
+
+	err = contact.SetConsent(r.Context(), s.pool, userID, contact.Channel(r.PathValue("channel")), *request.Consent)
+	if err != nil {
+		status, code := explain(err)
+		respondError(w, status, code)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
 // explain returns the status and the code for an error, and logs the errors that
 // are not the caller's fault.
 func explain(err error) (status int, code string) {
@@ -184,7 +214,7 @@ func explain(err error) (status int, code string) {
 		return http.StatusServiceUnavailable, "cancelled"
 	case errors.Is(err, campaign.ErrInvalidBrief):
 		return http.StatusBadRequest, "invalid_brief"
-	case errors.Is(err, campaign.ErrNotFound), errors.Is(err, sending.ErrNotFound):
+	case errors.Is(err, campaign.ErrNotFound), errors.Is(err, sending.ErrNotFound), errors.Is(err, contact.ErrNotFound):
 		return http.StatusNotFound, "not_found"
 	case errors.Is(err, campaign.ErrApproved):
 		return http.StatusConflict, "already_approved"

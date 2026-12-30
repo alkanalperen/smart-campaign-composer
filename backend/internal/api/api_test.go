@@ -505,6 +505,51 @@ func savedSMS(t *testing.T, pool *pgxpool.Pool, id string) (sms string) {
 	return sms
 }
 
+func TestSetConsent(t *testing.T) {
+	pool := dbtest.New(t)
+	_, err := pool.Exec(t.Context(), `insert into users values (1, '', 'Van'), (2, '', 'Van');
+		insert into contacts values (1, 'sms', '+905000000001', true), (1, 'email', '1@example.com', true),
+			(2, 'sms', '+905000000001', true)`)
+	if err != nil {
+		t.Fatalf("insert users: %v", err)
+	}
+	const before, after = "1 sms true, 1 email true, 2 sms true", "1 sms false, 1 email true, 2 sms true"
+
+	steps := []struct {
+		name, path, body string
+		wantCode         int
+		wantBody         string
+		want             string // All consents after the request.
+	}{
+		{"not JSON", "/api/users/1/consents/sms", `no`, http.StatusBadRequest, `{"error":"invalid_request"}`, before},
+		// Read as false, this would take away a consent that nobody withdrew.
+		{"no answer", "/api/users/1/consents/sms", `{}`, http.StatusBadRequest, `{"error":"invalid_request"}`, before},
+		{"unknown user", "/api/users/9/consents/sms", `{"consent":false}`, http.StatusNotFound, `{"error":"not_found"}`, before},
+		{"user without an email address", "/api/users/2/consents/email", `{"consent":true}`, http.StatusNotFound, `{"error":"not_found"}`, before},
+		{"unknown channel", "/api/users/1/consents/push", `{"consent":false}`, http.StatusNotFound, `{"error":"not_found"}`, before},
+		// Postgres would refuse this text with an error of its own.
+		{"channel that is not text", "/api/users/1/consents/%FF", `{"consent":false}`, http.StatusNotFound, `{"error":"not_found"}`, before},
+		{"id that is not a number", "/api/users/x/consents/sms", `{"consent":false}`, http.StatusNotFound, `{"error":"not_found"}`, before},
+		{"withdraw", "/api/users/1/consents/sms", `{"consent":false}`, http.StatusNoContent, ``, after},
+		{"withdraw again", "/api/users/1/consents/sms", `{"consent":false}`, http.StatusNoContent, ``, after},
+		{"agree again", "/api/users/1/consents/sms", `{"consent":true}`, http.StatusNoContent, ``, before},
+	}
+	for _, step := range steps {
+		response := call(t, pool, nil, http.MethodPut, step.path, step.body)
+		if got := response.Body.String(); response.Code != step.wantCode || got != step.wantBody {
+			t.Errorf("%s: %d %s, want %d %s", step.name, response.Code, got, step.wantCode, step.wantBody)
+		}
+		var got string
+		err := pool.QueryRow(t.Context(), "select string_agg(concat_ws(' ', user_id, channel, consent::text), ', ' order by user_id, channel desc) from contacts").Scan(&got)
+		if err != nil {
+			t.Fatalf("read consents: %v", err)
+		}
+		if got != step.want {
+			t.Errorf("%s: consents = %s, want %s", step.name, got, step.want)
+		}
+	}
+}
+
 func call(t *testing.T, pool *pgxpool.Pool, model llm.Model, method, path, body string) *httptest.ResponseRecorder {
 	t.Helper()
 	response := httptest.NewRecorder()

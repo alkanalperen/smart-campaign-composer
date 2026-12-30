@@ -17,6 +17,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"smartcampaign/internal/api"
@@ -285,6 +286,72 @@ func TestBusyProviderPausesOneChannel(t *testing.T) {
 	}
 }
 
+// While a channel is paused, hundreds of approved messages are waiting. Whoever
+// withdraws their consent now must not get one of them.
+func TestWithdrawnConsentStopsWaitingMessages(t *testing.T) {
+	t.Parallel()
+	var mu sync.Mutex
+	var busyUntil time.Time
+	b := newBackend(t, func(m mockprovider.Message) (behavior mockprovider.Behavior) {
+		mu.Lock()
+		defer mu.Unlock()
+		if m.Channel == contact.SMS && busyUntil.IsZero() {
+			busyUntil = time.Now().Add(2 * time.Second)
+		}
+		if left := time.Until(busyUntil); m.Channel == contact.SMS && left > 0 {
+			behavior = mockprovider.Behavior{Failure: mockprovider.Busy, BusyFor: left}
+		}
+		return behavior
+	})
+	campaign := b.createCampaign(t)
+	if response := b.approve(campaign); response.Code != http.StatusNoContent {
+		t.Fatalf("approve: %d %s", response.Code, response.Body)
+	}
+	workers := b.startWorkers(t, 3)
+	waitFor(t, "the pause", func() bool {
+		var paused bool
+		err := b.pool.QueryRow(t.Context(), "select paused_until > now() from send_slots where channel = 'sms'").Scan(&paused)
+		return err == nil && paused
+	})
+
+	rows, _ := b.pool.Query(t.Context(), "select user_id, address from messages where channel = 'sms' order by id desc limit 20")
+	refusing, err := pgx.CollectRows(rows, pgx.RowToStructByPos[struct {
+		UserID  int64
+		Address string
+	}])
+	if err != nil || len(refusing) != 20 {
+		t.Fatalf("read 20 waiting messages: %d, %v", len(refusing), err)
+	}
+	for _, user := range refusing {
+		path := fmt.Sprintf("/api/users/%d/consents/sms", user.UserID)
+		if response := b.request(http.MethodPut, path, `{"consent":false}`); response.Code != http.StatusNoContent {
+			t.Fatalf("withdraw consent: %d %s", response.Code, response.Body)
+		}
+	}
+	if slices.ContainsFunc(b.received.Messages(), func(m mockprovider.Message) bool { return m.Channel == contact.SMS }) {
+		t.Fatal("the pause ended before all consents were withdrawn, so this run shows nothing")
+	}
+	waitFor(t, "the end of the campaign", func() bool { return sending.Finished(b.progress(t, campaign)) })
+
+	want := []sending.Progress{
+		{Channel: contact.SMS, Sent: campaign.Counts.SMS - len(refusing), Skipped: len(refusing)},
+		{Channel: contact.Email, Sent: campaign.Counts.Email},
+	}
+	if got := b.progress(t, campaign); !slices.Equal(got, want) {
+		t.Errorf("progress = %+v, want %+v", got, want)
+	}
+	for _, m := range b.received.Messages() {
+		for _, user := range refusing {
+			if m.To == user.Address {
+				t.Errorf("user %d got a message after withdrawing the consent", user.UserID)
+			}
+		}
+	}
+	for _, worker := range workers {
+		stop(t, worker)
+	}
+}
+
 func reliable(mockprovider.Message) mockprovider.Behavior {
 	return mockprovider.Behavior{Latency: time.Millisecond}
 }
@@ -368,7 +435,7 @@ func (c campaign) total() int { return c.Counts.SMS + c.Counts.Email }
 func (b *backend) createCampaign(t *testing.T) (created campaign) {
 	t.Helper()
 	const brief = `{"brief":"Son 30 günde sepetine ürün ekleyip alışveriş yapmayan İstanbul'daki kullanıcılara yaz"}`
-	response := b.post("/api/campaigns", brief)
+	response := b.request(http.MethodPost, "/api/campaigns", brief)
 	if err := json.Unmarshal(response.Body.Bytes(), &created); err != nil || response.Code != http.StatusCreated {
 		t.Fatalf("create the campaign: %d %s, %v", response.Code, response.Body, err)
 	}
@@ -379,14 +446,14 @@ func (b *backend) createCampaign(t *testing.T) (created campaign) {
 }
 
 func (b *backend) approve(c campaign) *httptest.ResponseRecorder {
-	return b.post("/api/campaigns/"+c.ID+"/approval", fmt.Sprintf(`{"counts":{"sms":%d,"email":%d},
+	return b.request(http.MethodPost, "/api/campaigns/"+c.ID+"/approval", fmt.Sprintf(`{"counts":{"sms":%d,"email":%d},
 		"content":{"sms":"Selam {{first_name}}","email_subject":"Selam","email_body":"Merhaba {{first_name}}"}}`,
 		c.Counts.SMS, c.Counts.Email))
 }
 
-func (b *backend) post(path, body string) *httptest.ResponseRecorder {
+func (b *backend) request(method, path, body string) *httptest.ResponseRecorder {
 	response := httptest.NewRecorder()
-	b.api.ServeHTTP(response, httptest.NewRequest(http.MethodPost, path, strings.NewReader(body)))
+	b.api.ServeHTTP(response, httptest.NewRequest(method, path, strings.NewReader(body)))
 	return response
 }
 
