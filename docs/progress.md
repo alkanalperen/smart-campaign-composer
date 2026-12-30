@@ -1,30 +1,30 @@
 # Progress
 
-Handoff note between work sessions, rewritten at every handoff. Last update: 26 December 2026, after step 1.
+Handoff note between work sessions, rewritten at every handoff. Last update: 30 December 2026, after step 16. Delivery is on 31 December 2026 at 13:00.
 
 ## Done
 
-- Steps 0 and 1 of `docs/plan.md`, in commits `3c93202`, `603b660` and `e523d5e`.
-- `docker compose up` starts Postgres, the API, two workers, the mock provider and the interface without a `.env` file. `make test` needs only Docker. Both were checked in a clean clone.
-- The worker only connects to the database, and the mock provider only answers health checks. Sending comes in step 7.
-- The design questions so far are settled in `DECISIONS.md` (decisions 1-11) and in the defaults V1-V10 of `docs/plan.md`.
+- Steps 0 to 16 of `docs/plan.md`, 6b and 9b included. Everything is on GitHub in the public repository, and CI runs `make test` there on every push, on Linux.
+- `/code-review high` ran on phases 1 to 3, up to `37a0c58`. The important findings are fixed.
+- The real Claude was measured (`docs/eval/report.md`): 9 of 10 held-out briefs read correctly, 4 of 4 texts for them without a mistake. For the briefs that help to improve the prompts it is 21 of 21 and 13 of 13.
 
-## Open
+## Next: step 17
 
-- The Claude API key is needed by the morning of 28 December.
-- The repository has no remote yet. It has to be public at delivery.
-- The log of the first session contains personal data, such as an email address and an email thread. Mask it before adding it in step 18.
-- Everything has run on one arm64 Mac only. Linux is untested.
+1. Complete `README.md`. It has the commands, the endpoints and three limitations. Still missing: the setup step by step (with and without a key), a short summary of the architecture, the result of the measurement as proof that the real Claude was tried, and the other limitations. Candidates are the costs in `DECISIONS.md`, such as decision 5 (few held-out texts, invented statements), 9 (one hour per campaign), 13 (characters are counted, not SMS segments), 16 (a wrong but valid draft is only stopped by the marketer) and 17 (nobody collects the metrics).
+2. Compare `DECISIONS.md`, `CLAUDE.md` and `docs/plan.md` with the code. Decide whether `docs/review-step-6.md` stays: it describes the state of 28 December.
+3. Try the installation in a clean clone: `docker compose up` without a `.env`, one campaign with the mock LLM from the brief to the finished dashboard, then `make test`.
 
-For later steps:
+Step 18 follows: `/code-review high` on the commits since `37a0c58`, the masked session logs in `ai-sessions/`, and the delivery email, which the developer sends.
 
-- Steps 4 and 5: nginx forwards only `/healthz` to the API. The API routes have to be added, and streaming needs proxy buffering turned off.
-- Step 7: River rescues stuck jobs after one hour by default. Decision 1 needs 60 seconds, and the value must be greater than the job timeout.
+## Open risks
 
-## Watch out in step 2
+- **Time:** Step 18 depends on step 17, and the last session needs its log in the repository too. If time gets short, polish the README less, but do not skip the clean clone.
+- **Session logs:** So far there are four with 47 MB together, the largest has 28 MB, and the subagents have logs of their own. They contain personal data, such as an email address, names and an email thread. Search all of them for personal data and keys before they are added: the repository is public, and a commit cannot be taken back.
+- **Not confirmed by the developer:** the expected answers in `backend/internal/eval/briefs.json`, and how the 13 texts in the report sound.
+- **Held-out briefs:** One of them is read wrongly. Do not improve a prompt with it, or the score is worth nothing. A changed prompt also has to be paid for again.
 
-- **Shared addresses:** Normalize phone numbers and email addresses when they are written, and index them, but do not make them unique in the user table (decision 11). The uniqueness belongs to the send rows of step 6.
-- **Consent cases:** The seed needs shared addresses where every record has consent, where one record lacks it, and where the record without consent does not match the example brief.
-- **Event times:** Store cart and purchase events relative to the moment of seeding. With fixed dates, "last 30 days" selects nobody a few weeks later. Include the example of decision 3: bought 25 days ago, added to the cart 2 days ago.
-- **Same seed every time:** The eval compares rules by the people they select (decision 5), so the data must not change between runs. `make down` keeps the database, so a second start must not add the users again.
-- **Migrations:** Still to be decided: which existing library to use, and how to run migrations and seed exactly once while the API and two workers start together. River brings its own migrations later.
+## Good to know
+
+- Commits, pushes and paid calls to Claude happen only when the developer says so. Never read or print `.env`; it has a real key, so `make up` on the development machine uses the paid Claude.
+- The application that runs there is several days old. The next `make up` replaces it and applies the newer migrations to its database.
+- The Docker disk there has only 15 GB, and a few runs of `make test` fill it. Then builds fail and tests crawl. The Go caches can be deleted at any time: `docker buildx prune --filter type=exec.cachemount`, and `go clean -cache` in the volume `smart-campaign-composer-test_go-build-cache`.
