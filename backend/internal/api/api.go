@@ -48,7 +48,14 @@ func New(pool *pgxpool.Pool, queue *sending.Queue, model llm.Model, stopping <-c
 	mux.HandleFunc("POST /api/campaigns/{id}/approval", s.approve)
 	mux.HandleFunc("GET /api/campaigns/{id}/progress", s.progress)
 	mux.HandleFunc("PUT /api/users/{id}/consents/{channel}", s.setConsent)
-	return mux
+
+	// Without a login, any website that the marketer visits could otherwise start
+	// campaigns from their browser, and Claude costs money.
+	protection := http.NewCrossOriginProtection()
+	protection.SetDenyHandler(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		respondError(w, http.StatusForbidden, "other_origin")
+	}))
+	return protection.Handler(mux)
 }
 
 // settings tells the interface whether the texts come from the mock LLM.

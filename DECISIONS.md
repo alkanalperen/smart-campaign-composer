@@ -73,7 +73,7 @@ Key technical decisions, why they were made, the alternatives considered, and wh
 - Stream the content as plain text: the stream is smoother, but the content does not meet the JSON requirement.
 - Ask for rule and content in one JSON: a single request is enough, but content is produced even if the rule is rejected, and the two cannot be tuned separately.
 
-**Cost:** Two calls take longer. If Claude is down, no new campaign can be started. Anthropic stores the requests to this model for 30 days. Claude usually sends the first 200 bytes of a text in one piece; the SMS appears on screen all at once, and streaming is mainly visible in the email body.
+**Cost:** Two calls take longer. Each one costs money and there is no login, so the API at least refuses requests that other websites send through the browser of a marketer. If Claude is down, no new campaign can be started. Anthropic stores the requests to this model for 30 days. Claude usually sends the first 200 bytes of a text in one piece; the SMS appears on screen all at once, and streaming is mainly visible in the email body.
 
 ## 7. Consent is checked on every attempt, right before the request
 

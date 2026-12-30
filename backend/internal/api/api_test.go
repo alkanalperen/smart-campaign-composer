@@ -131,6 +131,47 @@ func TestCreateCampaignRefuses(t *testing.T) {
 	}
 }
 
+// Every website that the marketer visits can send requests to this API, and a brief
+// costs money. Old browsers, and all of them without HTTPS, name only the origin.
+func TestOtherWebsitesCannotStartCampaigns(t *testing.T) {
+	const refused, accepted = http.StatusForbidden, http.StatusCreated
+	pool := dbtest.New(t)
+	tests := map[string]struct {
+		site, origin string
+		want         int
+	}{
+		"our page":                      {"same-origin", "http://localhost:8080", accepted},
+		"our page without HTTPS":        {"", "http://localhost:8080", accepted},
+		"no browser":                    {"", "", accepted},
+		"another website":               {"cross-site", "https://example.com", refused},
+		"another website without HTTPS": {"", "http://example.com", refused},
+		"another port of the same host": {"same-site", "http://localhost:3000", refused},
+	}
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			// A form can send this content type without asking the API first.
+			request := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/api/campaigns", strings.NewReader(`{"brief":"Van'daki kullanıcılara yaz"}`))
+			request.Host = "localhost:8080"
+			request.Header.Set("Content-Type", "text/plain")
+			if tt.site != "" {
+				request.Header.Set("Sec-Fetch-Site", tt.site)
+			}
+			if tt.origin != "" {
+				request.Header.Set("Origin", tt.origin)
+			}
+			response := httptest.NewRecorder()
+			New(pool, nil, llm.Mock{}, nil).ServeHTTP(response, request)
+
+			if response.Code != tt.want {
+				t.Errorf("code = %d, want %d", response.Code, tt.want)
+			}
+			if got := response.Body.String(); tt.want == refused && got != `{"error":"other_origin"}` {
+				t.Errorf("body = %s", got)
+			}
+		})
+	}
+}
+
 func TestSettingsReportMockLLM(t *testing.T) {
 	for want, model := range map[string]llm.Model{
 		`{"mock_llm":true}`:  llm.Mock{},

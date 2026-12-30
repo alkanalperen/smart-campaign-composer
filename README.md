@@ -14,5 +14,5 @@ The technical decisions and their reasons are in `DECISIONS.md`.
 ## Limitations
 
 - **Consent withdrawn at the last moment:** Consent is checked right before every request to the provider. If it is withdrawn between this check and the request, the message still goes out. The gap lasts milliseconds, or up to 5 seconds if a new connection to the provider has to be opened (decision 7).
-- **No login:** Anyone who can reach port 8080 can approve campaigns and change consents.
+- **No login:** Anyone who can reach port 8080 can approve campaigns and change consents. Requests that other websites send through a browser are refused. A website that lets its own name point to this computer (DNS rebinding) can get around that.
 - **The mock provider forgets:** It keeps the idempotency keys in memory. If it restarts during a campaign, it can accept a repeated message a second time.
