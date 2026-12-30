@@ -64,7 +64,7 @@ Apart from the browser and Claude, these are the services in `docker-compose.yml
 
 The brief is untrusted. Claude has no tools and sees no user data, so a brief that misleads it can only lead to a wrong draft, and a person approves every draft (decision 16).
 
-[`DECISIONS.md`](DECISIONS.md) explains why it is built this way, with the alternatives and the costs. [`CLAUDE.md`](CLAUDE.md) says what is where in the code.
+[`DECISIONS.md`](DECISIONS.md) explains why it is built this way, with the alternatives and the costs. [`CLAUDE.md`](CLAUDE.md) says what is where in the code. [`ai-sessions/`](ai-sessions/README.md) has the logs of the work with Claude Code.
 
 ## Tried with the real Claude
 

@@ -18,6 +18,7 @@ An application that turns a marketer's brief into an audience rule and SMS/email
 - `e2e/`: one browser test with Playwright, from the brief to the finished dashboard.
 - `docker-compose.yml` defines the application, `docker-compose.test.yml` only the environment of `make test`, `make eval` and `make score`. That one reuses the services of the application for the browser test.
 - `.github/workflows/test.yml` runs `make test` on GitHub on every push.
+- `ai-sessions/`: the raw logs of the Claude Code sessions, with personal data masked. Its `README.md` says what was changed and what is missing. Do not edit the logs.
 
 ## Before every commit
 
@@ -33,7 +34,7 @@ Run `/code-review high` on the commits of the phase, for example `/code-review h
 
 ## Rules
 
-- Everything in the repository is in English: code, comments, commit messages and documents. Two things stay in Turkish: `docs/case.md`, the source text of the requirements, and text that marketers or recipients read, such as the interface, sample briefs and messages.
+- Everything in the repository is in English: code, comments, commit messages and documents. Three things stay in Turkish: `docs/case.md`, the source text of the requirements; text that marketers or recipients read, such as the interface, sample briefs and messages; and the logs in `ai-sessions/`.
 - The brief and LLM output are untrusted input. The segment rule is validated in the backend and never executed as SQL.
 - A second message is never sent for the same campaign, user and channel.
 - If several user records share a phone number or email address, a campaign sends a single message to it. If any of those records lacks consent, nothing is sent to that address.
