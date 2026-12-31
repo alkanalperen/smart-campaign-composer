@@ -7,11 +7,12 @@ The project was built with Claude Code. These are its raw session logs, one `.js
 | `ac84e359-…` | 25 to 26 December 2026 | The case, and the first nine decisions |
 | `4187a5ff-…` | 25 to 26 December 2026 | Continues the first one and starts with a copy of it: plan, step 1, the `reviewer` agent |
 | `805d67b1-…` | 26 to 30 December 2026 | Steps 2 to 16 |
-| `b3570e74-…` | 30 December 2026 | Steps 17 and 18: README, clean clone, code review, these logs |
+| `b3570e74-…` | 30 December 2026 | Step 17 and the start of step 18: README, clean clone, code review, these logs |
+| `2f207fde-…` | 30 December 2026 | Step 18: code review of the last commits, the commit and push of these logs |
 
 ## What was changed
 
-No line was removed, and nobody's words were summarized. A script replaced these parts with a note such as `[masked]`:
+Nobody's words were summarized. The end of `2f207fde-…` was cut, see below; no line was removed from the other logs. A script replaced these parts with a note such as `[masked]`:
 
 - mail addresses, names of other people, account ids and the name of another computer
 - the results of the mail connector: a private mail thread. The requirements in it are in `docs/case.md`.
@@ -23,7 +24,10 @@ The logs contain no API key and no password. The password `campaign` belongs to 
 
 ## What is missing
 
-- The conversation before the first session. The developer only had a personal Claude assistant read the mail and take the text of the case out of it. Nothing about the solution was discussed there, and there was no other conversation about the project.
+- The conversation before the first session. The developer only had a personal Claude assistant read the mail and take the text of the case out of it. Nothing about the solution was discussed there.
+- The end of `2f207fde-…`, after the logs were pushed. The developer cut it because it is not part of building the project: a draft of the delivery mail, a review of the project against the case, and a readable list of the sample briefs.
+- Sessions about the case that did not build the application: `2bd32444-…` asked for a simple explanation of the segmentation, `f70a295b-…` is a rewound copy of `2f207fde-…`, `7db86a27-…` asked how a rewind shows in the logs, and one session of 31 December 2026 added the log of step 18 here.
+- `51059588-…`, of 30 December 2026. The developer keeps it private.
 - One session in the same folder, of 27 December 2026. It is private and has nothing to do with this project.
 - Long tool outputs that Claude Code stores in separate files. The logs show the beginning of each.
-- The last messages of the last session: a log cannot contain the commit that adds it.
+- The last messages of `b3570e74-…`: a log cannot contain its own copying.
